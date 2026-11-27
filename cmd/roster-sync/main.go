@@ -13,8 +13,10 @@ import (
 
 	"github.com/vzauartcc/roster-sync/internal/config"
 	rostersync "github.com/vzauartcc/roster-sync/internal/sync"
+	"github.com/vzauartcc/roster-sync/internal/telemetry"
 	"github.com/vzauartcc/roster-sync/internal/vatusa"
 	"github.com/vzauartcc/roster-sync/internal/zau"
+	"go.opentelemetry.io/otel/attribute"
 )
 
 const (
@@ -23,13 +25,28 @@ const (
 )
 
 func main() {
-	slog.SetDefault(
-		slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo})),
-	)
+	// Initialize telemetry early
+	shutdown, err := telemetry.Init(context.Background(), "zau-roster-sync")
+	if err != nil {
+		slog.Error("failed to initialize telemetry", "error", err)
+		os.Exit(1)
+	}
+	defer func() {
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+
+		err := shutdown(shutdownCtx)
+		if err != nil {
+			slog.Error("telemetry shutdown failed", "error", err)
+		}
+	}()
+
+	// Set up fan-out handler (stdout + OTLP)
+	slog.SetDefault(slog.New(telemetry.NewFanoutHandler("zau-roster-sync")))
 
 	cfg := config.Load()
 
-	slog.Info("roster-sync starting")
+	slog.InfoContext(context.Background(), "roster-sync starting")
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -51,14 +68,19 @@ func main() {
 		runCtx, runCancel := context.WithTimeout(ctx, runTimeout)
 		defer runCancel()
 
+		// Start root span for the sync run
+		_, runSpan := telemetry.Tracer().Start(runCtx, "roster-sync.run")
+		defer runSpan.End()
+
 		result, err := rostersync.Run(runCtx, vatusaClient, zauClient, time.Now())
 		if err != nil {
-			slog.Error("roster sync failed", "error", err)
+			slog.ErrorContext(runCtx, "roster sync failed", "error", err)
+			runSpan.SetAttributes(attribute.String("error", err.Error()))
 
 			return
 		}
 
-		logCounts(result)
+		logCounts(runCtx, result)
 	}
 
 	runner := cron.New(
@@ -74,13 +96,13 @@ func main() {
 	runner.Start()
 
 	if cfg.LocalDevEnv != "" {
-		slog.Info("invoked from script, running initial sync")
+		slog.InfoContext(ctx, "invoked from script, running initial sync")
 
 		zauClient = zau.NewClient("https://devapi.zauartcc.org", cfg.ZauAPIKey, nil)
 
 		go run()
 	} else {
-		slog.Info("sleeping until next run")
+		slog.InfoContext(ctx, "sleeping until next run")
 	}
 
 	sigs := make(chan os.Signal, 1)
@@ -88,7 +110,7 @@ func main() {
 
 	<-sigs
 
-	slog.Info("roster-sync shutting down")
+	slog.InfoContext(ctx, "roster-sync shutting down")
 
 	cancel()
 
@@ -96,7 +118,7 @@ func main() {
 
 	<-stopCtx.Done()
 
-	slog.Info("bye")
+	slog.InfoContext(ctx, "bye")
 }
 
 func fatal(msg string, err error) {
@@ -104,7 +126,7 @@ func fatal(msg string, err error) {
 	os.Exit(1)
 }
 
-func logCounts(result rostersync.Result) {
+func logCounts(ctx context.Context, result rostersync.Result) {
 	attrs := make([]any, 0, 8)
 
 	if result.Added > 0 {
@@ -147,7 +169,7 @@ func logCounts(result rostersync.Result) {
 		return
 	}
 
-	slog.Info("roster sync complete", attrs...)
+	slog.InfoContext(ctx, "roster sync complete", attrs...)
 }
 
 type cronLogger struct{}

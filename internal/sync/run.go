@@ -49,7 +49,7 @@ func Run(
 
 	staff, err := vatusaClient.FetchFacilityInfo(ctx)
 	if err != nil {
-		slog.Warn("failed to fetch staff roster, continuing without staff sync", "error", err)
+		slog.WarnContext(ctx, "failed to fetch staff roster, continuing without staff sync", "error", err)
 
 		staff = &vatusa.FacilityInfo{
 			ATM:  0,
@@ -63,7 +63,7 @@ func Run(
 
 	availableRoles, err := zauClient.FetchRoles(ctx)
 	if err != nil {
-		slog.Warn("failed to fetch ZAU roles, continuing without role sync", "error", err)
+		slog.WarnContext(ctx, "failed to fetch ZAU roles, continuing without role sync", "error", err)
 
 		availableRoles = []string{}
 	}
@@ -72,7 +72,7 @@ func Run(
 
 	aceCIDs, err := vatusaClient.FetchACE(ctx)
 	if err != nil {
-		slog.Warn("failed to fetch VATUSA ACE roster, continuing without ACE sync", "error", err)
+		slog.WarnContext(ctx, "failed to fetch VATUSA ACE roster, continuing without ACE sync", "error", err)
 	} else {
 		ops = append(ops, PlanACE(zauRoster, aceCIDs, availableRoles)...)
 	}
@@ -174,14 +174,11 @@ func apply(ctx context.Context, zauClient *zau.Client, ops []Operation, now time
 		}
 
 		if err != nil {
-			slog.Error(
+			slog.ErrorContext(ctx,
 				"failed to apply operation",
-				"op",
-				operation.Kind,
-				"cid",
-				operation.CID,
-				"error",
-				err,
+				"op", operation.Kind,
+				"cid", operation.CID,
+				"error", err,
 			)
 		}
 	}

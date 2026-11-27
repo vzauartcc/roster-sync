@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/cristalhq/jwt/v5"
+	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 )
 
 var (
@@ -28,7 +29,10 @@ type Client struct {
 
 func NewClient(baseURL, apiKey string, httpClient *http.Client) *Client {
 	if httpClient == nil {
-		httpClient = &http.Client{Timeout: 10 * time.Second}
+		httpClient = &http.Client{
+			Timeout:   10 * time.Second,
+			Transport: otelhttp.NewTransport(http.DefaultTransport),
+		}
 	}
 
 	return &Client{
@@ -44,7 +48,7 @@ func (c *Client) SetHomeController(
 	member bool,
 	joinDate time.Time,
 ) error {
-	slog.Info("setting home status", "cid", cid, "rostered", member)
+	slog.InfoContext(ctx, "setting home status", "cid", cid, "rostered", member)
 
 	return c.sendData(
 		ctx,
@@ -64,7 +68,7 @@ func (c *Client) SetVisitingController(
 	visiting bool,
 	homeFacility string,
 ) error {
-	slog.Info("setting visiting status", "cid", cid, "visiting", visiting)
+	slog.InfoContext(ctx, "setting visiting status", "cid", cid, "visiting", visiting)
 
 	return c.sendData(
 		ctx,
@@ -79,7 +83,7 @@ func (c *Client) SetVisitingController(
 }
 
 func (c *Client) SetRating(ctx context.Context, cid int, rating int) error {
-	slog.Info("setting rating", "cid", cid, "rating", rating)
+	slog.InfoContext(ctx, "setting rating", "cid", cid, "rating", rating)
 
 	return c.sendData(
 		ctx,
@@ -101,20 +105,14 @@ func (c *Client) SetCoreDetails(
 	allowEmails bool,
 	namePrivacy bool,
 ) error {
-	slog.Info(
+	slog.InfoContext(ctx,
 		"setting core details",
-		"cid",
-		cid,
-		"fname",
-		fname,
-		"lname",
-		lname,
-		"email",
-		email,
-		"broadcast_opted_in",
-		allowEmails,
-		"name_privacy",
-		namePrivacy,
+		"cid", cid,
+		"fname", fname,
+		"lname", lname,
+		"email", email,
+		"broadcast_opted_in", allowEmails,
+		"name_privacy", namePrivacy,
 	)
 
 	return c.sendData(
@@ -133,7 +131,7 @@ func (c *Client) SetCoreDetails(
 }
 
 func (c *Client) SetRoles(ctx context.Context, cid int, roles []string) error {
-	slog.Info("setting roles", "cid", cid, "roles", roles)
+	slog.InfoContext(ctx, "setting roles", "cid", cid, "roles", roles)
 
 	return c.sendData(
 		ctx,
@@ -161,20 +159,14 @@ func (c *Client) CreateUser(
 	joinDate time.Time,
 	roles []string,
 ) error {
-	slog.Info(
+	slog.InfoContext(ctx,
 		"setting home status",
-		"cid",
-		cid,
-		"fname",
-		fname,
-		"lname",
-		lname,
-		"home_controller",
-		member,
-		"visiting",
-		visiting,
-		"rating",
-		rating,
+		"cid", cid,
+		"fname", fname,
+		"lname", lname,
+		"home_controller", member,
+		"visiting", visiting,
+		"rating", rating,
 	)
 
 	return c.sendData(
@@ -200,7 +192,7 @@ func (c *Client) CreateUser(
 }
 
 func (c *Client) RemoveCerts(ctx context.Context, cid int) error {
-	slog.Info("removing certs", "cid", cid)
+	slog.InfoContext(ctx, "removing certs", "cid", cid)
 
 	return c.sendData(
 		ctx,
@@ -278,7 +270,7 @@ func (c *Client) sendData(ctx context.Context, method, path string, cid int, dat
 	} else {
 		payload, err = json.Marshal(data)
 		if err != nil {
-			slog.Error("error marshalling payload", "method", method, "cid", cid, "error", err)
+			slog.ErrorContext(ctx, "error marshalling payload", "method", method, "cid", cid, "error", err)
 
 			return err
 		}
@@ -288,14 +280,14 @@ func (c *Client) sendData(ctx context.Context, method, path string, cid int, dat
 
 	req, err := c.newZauAuthRequest(ctx, method, path, bodyReader)
 	if err != nil {
-		slog.Error("failed to create request", "method", method, "cid", cid, "error", err)
+		slog.ErrorContext(ctx, "failed to create request", "method", method, "cid", cid, "error", err)
 
 		return err
 	}
 
 	resp, err := c.hc.Do(req)
 	if err != nil {
-		slog.Error(
+		slog.ErrorContext(ctx,
 			"request failed",
 			"method", method,
 			"path", req.URL.Path,
@@ -313,7 +305,7 @@ func (c *Client) sendData(ctx context.Context, method, path string, cid int, dat
 
 	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusCreated {
 		responseBody, _ := io.ReadAll(resp.Body)
-		slog.Error(
+		slog.ErrorContext(ctx,
 			"request failed with non-success status",
 			"method", method,
 			"path", req.URL.Path,
