@@ -19,6 +19,7 @@ linters:
     - gocognit # check once in a while
     #    - godot
     - godox
+    - gomodguard # Disabled in 2.14
     - gosmopolitan
     - inamedparam
     - ireturn
