@@ -17,6 +17,7 @@ import (
 	"github.com/vzauartcc/roster-sync/internal/vatusa"
 	"github.com/vzauartcc/roster-sync/internal/zau"
 	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
 )
 
 const (
@@ -25,35 +26,29 @@ const (
 )
 
 func main() {
-	// Initialize telemetry early
-	shutdown, err := telemetry.Init(context.Background(), "zau-roster-sync")
-	if err != nil {
-		slog.Error("failed to initialize telemetry", "error", err)
-		os.Exit(1)
-	}
-	defer func() {
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
+	// Initialize telemetry early so every log line and span is exported.
+	ctx := context.Background()
 
-		err := shutdown(shutdownCtx)
-		if err != nil {
-			slog.Error("telemetry shutdown failed", "error", err)
-		}
-	}()
+	shutdown, err := telemetry.Init(ctx, telemetry.ServiceName)
+	if err != nil {
+		slog.ErrorContext(ctx, "failed to initialize telemetry, continuing without it", "error", err)
+
+		shutdown = func(context.Context) error { return nil }
+	}
 
 	// Set up fan-out handler (stdout + OTLP)
-	slog.SetDefault(slog.New(telemetry.NewFanoutHandler("zau-roster-sync")))
+	slog.SetDefault(slog.New(telemetry.NewFanoutHandler(telemetry.ServiceName)))
 
 	cfg := config.Load()
 
-	slog.InfoContext(context.Background(), "roster-sync starting")
+	slog.InfoContext(ctx, "roster-sync starting")
 
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
 	loc, err := time.LoadLocation("America/Chicago")
 	if err != nil {
-		fatal("failed to load timezone", err)
+		fatal("failed to load timezone", err, shutdown)
 	}
 
 	vatusaClient := vatusa.NewClient(cfg.VatusaAPIURL, cfg.VatusaAPIKey, nil)
@@ -69,16 +64,21 @@ func main() {
 		defer runCancel()
 
 		// Start root span for the sync run
-		_, runSpan := telemetry.Tracer().Start(runCtx, "roster-sync.run")
+		runCtx, runSpan := telemetry.Tracer().Start(runCtx, "roster-sync.run")
 		defer runSpan.End()
 
 		result, err := rostersync.Run(runCtx, vatusaClient, zauClient, time.Now())
 		if err != nil {
 			slog.ErrorContext(runCtx, "roster sync failed", "error", err)
-			runSpan.SetAttributes(attribute.String("error", err.Error()))
+
+			runSpan.RecordError(err)
+			runSpan.SetStatus(codes.Error, err.Error())
 
 			return
 		}
+
+		runSpan.SetAttributes(resultAttributes(result)...)
+		runSpan.SetStatus(codes.Ok, "")
 
 		logCounts(runCtx, result)
 	}
@@ -90,7 +90,7 @@ func main() {
 
 	_, err = runner.AddFunc(syncSchedule, run)
 	if err != nil {
-		fatal("failed to schedule roster sync", err)
+		fatal("failed to schedule roster sync", err, shutdown)
 	}
 
 	runner.Start()
@@ -118,12 +118,49 @@ func main() {
 
 	<-stopCtx.Done()
 
+	flushTelemetry(shutdown)
+
 	slog.InfoContext(ctx, "bye")
 }
 
-func fatal(msg string, err error) {
+// fatal logs, flushes buffered telemetry and exits. It is the only exit path
+// that flushes, so buffered spans are not lost on a startup failure.
+func fatal(msg string, err error, shutdown func(context.Context) error) {
 	slog.Error(msg, "error", err)
+
+	flushTelemetry(shutdown)
+
 	os.Exit(1)
+}
+
+// flushTelemetry shuts the providers down, ignoring flush errors: telemetry
+// must never delay or fail termination. Init bounds the flush itself.
+func flushTelemetry(shutdown func(context.Context) error) {
+	if shutdown == nil {
+		return
+	}
+
+	err := shutdown(context.Background())
+	if err != nil {
+		slog.Error("telemetry shutdown failed", "error", err)
+	}
+}
+
+// resultAttributes describes a completed sync run on the root span. Keys use
+// dotted lowercase names to stay consistent with the OTel semantic conventions.
+func resultAttributes(result rostersync.Result) []attribute.KeyValue {
+	return []attribute.KeyValue{
+		attribute.Int64("sync.added", int64(result.Added)),
+		attribute.Int64("sync.made_member", int64(result.MadeMember)),
+		attribute.Int64("sync.made_visitor", int64(result.MadeVisitor)),
+		attribute.Int64("sync.updated_core", int64(result.UpdatedCore)),
+		attribute.Int64("sync.updated_rating", int64(result.UpdatedRating)),
+		attribute.Int64("sync.updated_roles", int64(result.UpdatedRoles)),
+		attribute.Int64("sync.removed_member", int64(result.RemovedMember)),
+		attribute.Int64("sync.certs_removed", int64(result.CertsRemoved)),
+		attribute.Int64("sync.ace_grants", int64(result.ACEGrants)),
+		attribute.String("sync.source", "vatusa-zau"),
+	}
 }
 
 func logCounts(ctx context.Context, result rostersync.Result) {
