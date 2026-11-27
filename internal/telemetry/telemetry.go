@@ -2,7 +2,10 @@ package telemetry
 
 import (
 	"context"
+	"errors"
+	"log/slog"
 	"os"
+	"strings"
 	"time"
 
 	"go.opentelemetry.io/otel"
@@ -15,57 +18,100 @@ import (
 	oteltrace "go.opentelemetry.io/otel/trace"
 )
 
+// ServiceName identifies this service in every exported signal.
+const ServiceName = "zau-roster-sync"
+
+const (
+	// batchTimeout bounds how long a record waits in the queue before export.
+	batchTimeout = 5 * time.Second
+	// exportTimeout bounds a single OTLP export request.
+	exportTimeout = 10 * time.Second
+	// retryInitialInterval is the wait after the first failed export.
+	retryInitialInterval = time.Second
+	// retryMaxInterval caps the backoff between retries.
+	retryMaxInterval = 10 * time.Second
+	// retryMaxElapsedTime caps the total retry window so a batch is dropped
+	// instead of retrying forever against an unreachable endpoint.
+	retryMaxElapsedTime = 30 * time.Second
+	// maxQueueSize is the bounded batch queue length.
+	maxQueueSize = 2048
+	// maxExportBatchSize is the largest single export payload.
+	maxExportBatchSize = 512
+	// shutdownTimeout bounds the provider flush so termination stays inside the
+	// 30s grace period.
+	shutdownTimeout = 5 * time.Second
+)
+
 // Init initializes OpenTelemetry tracer and logger providers.
-// Returns a shutdown function that flushes with a 5s timeout.
-// No-ops when OTEL_SDK_DISABLED=true.
+// The returned shutdown function flushes buffered telemetry within
+// shutdownTimeout and no-ops when OTEL_SDK_DISABLED=true.
 func Init(ctx context.Context, serviceName string) (func(context.Context) error, error) {
-	if os.Getenv("OTEL_SDK_DISABLED") == "true" {
+	if strings.EqualFold(os.Getenv("OTEL_SDK_DISABLED"), "true") {
 		return func(context.Context) error { return nil }, nil
 	}
 
 	res, err := resource.New(ctx,
-		resource.WithFromEnv(),
 		resource.WithAttributes(standardResourceAttributes(serviceName)...),
 	)
 	if err != nil {
 		return nil, err
 	}
 
-	// Create OTLP trace exporter
-	traceExporter, err := otlptracehttp.New(ctx)
+	// Exporters read the standard OTEL_* environment variables on their own.
+	traceExporter, err := otlptracehttp.New(ctx,
+		otlptracehttp.WithTimeout(exportTimeout),
+		otlptracehttp.WithRetry(otlptracehttp.RetryConfig{
+			Enabled:         true,
+			InitialInterval: retryInitialInterval,
+			MaxInterval:     retryMaxInterval,
+			MaxElapsedTime:  retryMaxElapsedTime,
+		}),
+	)
 	if err != nil {
 		return nil, err
 	}
 
-	// Create OTLP log exporter
-	logExporter, err := otlploghttp.New(ctx)
+	logExporter, err := otlploghttp.New(ctx,
+		otlploghttp.WithTimeout(exportTimeout),
+		otlploghttp.WithRetry(otlploghttp.RetryConfig{
+			Enabled:         true,
+			InitialInterval: retryInitialInterval,
+			MaxInterval:     retryMaxInterval,
+			MaxElapsedTime:  retryMaxElapsedTime,
+		}),
+	)
 	if err != nil {
 		return nil, err
 	}
 
-	// Create tracer provider with batch span processor
+	// Batch processors are non-blocking: a full queue drops records instead of
+	// stalling the sync run.
 	tracerProvider := sdktrace.NewTracerProvider(
 		sdktrace.WithResource(res),
 		sdktrace.WithBatcher(traceExporter,
-			sdktrace.WithBatchTimeout(10*time.Second),
-			sdktrace.WithMaxExportBatchSize(512),
-			sdktrace.WithMaxQueueSize(2048),
-			sdktrace.WithExportTimeout(10*time.Second),
+			sdktrace.WithBatchTimeout(batchTimeout),
+			sdktrace.WithMaxExportBatchSize(maxExportBatchSize),
+			sdktrace.WithMaxQueueSize(maxQueueSize),
+			sdktrace.WithExportTimeout(exportTimeout),
 		),
 		sdktrace.WithSampler(sdktrace.ParentBased(sdktrace.AlwaysSample())),
 	)
 
-	// Create logger provider with batch processor
 	loggerProvider := sdklog.NewLoggerProvider(
 		sdklog.WithResource(res),
 		sdklog.WithProcessor(sdklog.NewBatchProcessor(logExporter,
-			sdklog.WithExportTimeout(10*time.Second),
-			sdklog.WithExportMaxBatchSize(512),
-			sdklog.WithMaxQueueSize(2048),
+			sdklog.WithExportTimeout(exportTimeout),
+			sdklog.WithExportMaxBatchSize(maxExportBatchSize),
+			sdklog.WithMaxQueueSize(maxQueueSize),
 		)),
 	)
 
-	// Set global providers
+	// Export failures and queue drops are reported on stdout so an outage is
+	// visible in container logs.
+	otel.SetErrorHandler(otel.ErrorHandlerFunc(func(err error) {
+		slog.Error("telemetry export error", "error", err)
+	}))
+
 	otel.SetTracerProvider(tracerProvider)
 	otel.SetTextMapPropagator(propagation.NewCompositeTextMapPropagator(
 		propagation.TraceContext{},
@@ -73,32 +119,18 @@ func Init(ctx context.Context, serviceName string) (func(context.Context) error,
 	))
 	otel.SetLoggerProvider(loggerProvider)
 
-	// Return shutdown function
 	return func(ctx context.Context) error {
-		shutdownCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		shutdownCtx, cancel := context.WithTimeout(ctx, shutdownTimeout)
 		defer cancel()
 
-		var errs []error
-
-		err := tracerProvider.Shutdown(shutdownCtx)
-		if err != nil {
-			errs = append(errs, err)
-		}
-
-		err = loggerProvider.Shutdown(shutdownCtx)
-		if err != nil {
-			errs = append(errs, err)
-		}
-
-		if len(errs) > 0 {
-			return errs[0]
-		}
-
-		return nil
+		return errors.Join(
+			tracerProvider.Shutdown(shutdownCtx),
+			loggerProvider.Shutdown(shutdownCtx),
+		)
 	}, nil
 }
 
-// Tracer returns the global tracer for the service.
+// Tracer returns the tracer for this service.
 func Tracer() oteltrace.Tracer {
-	return otel.Tracer("zau-roster-sync")
+	return otel.Tracer(ServiceName)
 }

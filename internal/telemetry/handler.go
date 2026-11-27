@@ -2,30 +2,32 @@ package telemetry
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"os"
 
 	"go.opentelemetry.io/contrib/bridges/otelslog"
 )
 
-// MultiHandler is a slog.Handler that forwards to multiple handlers.
-type MultiHandler struct {
+// multiHandler fans a record out to several handlers.
+type multiHandler struct {
 	handlers []slog.Handler
 }
 
-func NewMultiHandler(handlers ...slog.Handler) *MultiHandler {
-	return &MultiHandler{handlers: handlers}
+func newMultiHandler(handlers ...slog.Handler) *multiHandler {
+	return &multiHandler{handlers: handlers}
 }
 
-// NewFanoutHandler creates a handler that logs to both stdout and OTLP.
-func NewFanoutHandler(serviceName string) *MultiHandler {
-	stdoutHandler := slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo})
-	otelHandler := otelslog.NewHandler(serviceName)
-
-	return NewMultiHandler(stdoutHandler, otelHandler)
+// NewFanoutHandler creates a handler that logs to both stdout and OTLP, so
+// lines still reach container logs while also being exported to Loki.
+func NewFanoutHandler(serviceName string) slog.Handler {
+	return newMultiHandler(
+		slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}),
+		otelslog.NewHandler(serviceName),
+	)
 }
 
-func (h *MultiHandler) Enabled(ctx context.Context, level slog.Level) bool {
+func (h *multiHandler) Enabled(ctx context.Context, level slog.Level) bool {
 	for _, handler := range h.handlers {
 		if handler.Enabled(ctx, level) {
 			return true
@@ -35,33 +37,37 @@ func (h *MultiHandler) Enabled(ctx context.Context, level slog.Level) bool {
 	return false
 }
 
-func (h *MultiHandler) Handle(ctx context.Context, record slog.Record) error {
+func (h *multiHandler) Handle(ctx context.Context, record slog.Record) error {
+	var errs []error
+
 	for _, handler := range h.handlers {
-		if handler.Enabled(ctx, record.Level) {
-			err := handler.Handle(ctx, record)
-			if err != nil {
-				return err
-			}
+		if !handler.Enabled(ctx, record.Level) {
+			continue
+		}
+
+		err := handler.Handle(ctx, record)
+		if err != nil {
+			errs = append(errs, err)
 		}
 	}
 
-	return nil
+	return errors.Join(errs...)
 }
 
-func (h *MultiHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
+func (h *multiHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
 	newHandlers := make([]slog.Handler, len(h.handlers))
 	for i, handler := range h.handlers {
 		newHandlers[i] = handler.WithAttrs(attrs)
 	}
 
-	return NewMultiHandler(newHandlers...)
+	return newMultiHandler(newHandlers...)
 }
 
-func (h *MultiHandler) WithGroup(name string) slog.Handler {
+func (h *multiHandler) WithGroup(name string) slog.Handler {
 	newHandlers := make([]slog.Handler, len(h.handlers))
 	for i, handler := range h.handlers {
 		newHandlers[i] = handler.WithGroup(name)
 	}
 
-	return NewMultiHandler(newHandlers...)
+	return newMultiHandler(newHandlers...)
 }

@@ -26,10 +26,13 @@ func standardResourceAttributes(serviceName string) []attribute.KeyValue {
 		semconv.ServiceVersion(serviceVersion()),
 		semconv.ServiceInstanceID(serviceInstanceID()),
 		semconv.DeploymentEnvironmentName(environment),
+		// Legacy key kept alongside the semconv one: Grafana queries still use it.
 		attribute.String(legacyDeploymentEnvironmentKey, environment),
 	}
 }
 
+// deploymentEnvironment is the single reader of OTEL_RESOURCE_ATTRIBUTES for
+// this service; no resource detector re-parses the same variable.
 func deploymentEnvironment() string {
 	for entry := range strings.SplitSeq(os.Getenv("OTEL_RESOURCE_ATTRIBUTES"), ",") {
 		key, value, found := strings.Cut(entry, "=")
@@ -65,14 +68,14 @@ func serviceVersion() string {
 
 	info, ok := debug.ReadBuildInfo()
 	if ok {
-		revision, modified := buildInfoVersion(info)
+		version := buildInfoVersion(info)
 
-		if revision != "" {
-			if modified {
-				revision += "-dirty"
+		if version.revision != "" {
+			if version.modified {
+				version.revision += "-dirty"
 			}
 
-			return revision
+			return version.revision
 		}
 
 		if info.Main.Version != "" && info.Main.Version != develBuildVersion {
@@ -83,20 +86,25 @@ func serviceVersion() string {
 	return runtime.Version()
 }
 
-func buildInfoVersion(info *debug.BuildInfo) (string, bool) {
-	revision := ""
-	modified := false
+// buildVersion is the VCS revision baked into the binary at build time.
+type buildVersion struct {
+	revision string
+	modified bool
+}
+
+func buildInfoVersion(info *debug.BuildInfo) buildVersion {
+	var version buildVersion
 
 	for _, setting := range info.Settings {
 		switch setting.Key {
 		case "vcs.revision":
-			revision = setting.Value
+			version.revision = setting.Value
 		case "vcs.modified":
-			modified = setting.Value == "true"
+			version.modified = setting.Value == "true"
 		}
 	}
 
-	return revision, modified
+	return version
 }
 
 func serviceInstanceID() string {
