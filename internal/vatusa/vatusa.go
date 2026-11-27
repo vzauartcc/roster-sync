@@ -6,11 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log/slog"
 	"net/http"
 	"time"
 
-	"github.com/vzauartcc/roster-sync/internal/telemetry"
+	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 )
 
 var (
@@ -28,7 +27,7 @@ func NewClient(url, apiKey string, httpClient *http.Client) *Client {
 	if httpClient == nil {
 		httpClient = &http.Client{
 			Timeout:   30 * time.Second,
-			Transport: telemetry.NewTransportWrapper(http.DefaultTransport),
+			Transport: otelhttp.NewTransport(http.DefaultTransport),
 		}
 	}
 
@@ -47,15 +46,12 @@ func (c *Client) FetchRoster(ctx context.Context) ([]Controller, error) {
 
 	resp, err := c.hc.Do(req)
 	if err != nil {
-		slog.ErrorContext(ctx, "failed to fetch VATUSA roster", "error", err)
-
 		return nil, err
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
 		err := fmt.Errorf("%w: %s", ErrInvalidStatus, resp.Status)
-		slog.ErrorContext(ctx, "failed to fetch VATUSA roster", "error", err, "status", resp.Status)
 
 		return nil, err
 	}
@@ -64,8 +60,6 @@ func (c *Client) FetchRoster(ctx context.Context) ([]Controller, error) {
 
 	err = json.NewDecoder(resp.Body).Decode(&vatusaData)
 	if err != nil {
-		slog.ErrorContext(ctx, "failed to decode VATUSA roster", "error", err)
-
 		return nil, err
 	}
 
@@ -80,15 +74,12 @@ func (c *Client) FetchACE(ctx context.Context) ([]int, error) {
 
 	resp, err := c.hc.Do(req)
 	if err != nil {
-		slog.ErrorContext(ctx, "failed to fetch VATUSA ACE roster", "error", err)
-
 		return nil, err
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
 		err := fmt.Errorf("%w: %s", ErrInvalidStatus, resp.Status)
-		slog.ErrorContext(ctx, "failed to fetch VATUSA ACE roster", "error", err, "status", resp.Status)
 
 		return nil, err
 	}
@@ -97,8 +88,6 @@ func (c *Client) FetchACE(ctx context.Context) ([]int, error) {
 
 	err = json.NewDecoder(resp.Body).Decode(&aceData)
 	if err != nil {
-		slog.ErrorContext(ctx, "failed to decode VATUSA ACE roster", "error", err)
-
 		return nil, err
 	}
 
@@ -118,15 +107,12 @@ func (c *Client) FetchFacilityInfo(ctx context.Context) (*FacilityInfo, error) {
 
 	resp, err := c.hc.Do(req)
 	if err != nil {
-		slog.ErrorContext(ctx, "failed to fetch VATUSA facility info", "error", err)
-
 		return nil, err
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
 		err := fmt.Errorf("%w: %s", ErrInvalidStatus, resp.Status)
-		slog.ErrorContext(ctx, "failed to fetch VATUSA facility info", "error", err, "status", resp.Status)
 
 		return nil, err
 	}
@@ -135,8 +121,6 @@ func (c *Client) FetchFacilityInfo(ctx context.Context) (*FacilityInfo, error) {
 
 	err = json.NewDecoder(resp.Body).Decode(&facilityData)
 	if err != nil {
-		slog.ErrorContext(ctx, "failed to decode VATUSA facility info", "error", err)
-
 		return nil, err
 	}
 
