@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"os"
 	"time"
 
 	"go.opentelemetry.io/otel"
@@ -94,8 +95,12 @@ func Init(ctx context.Context, opts Options) (func(context.Context) error, error
 		)),
 	)
 
+	// Use stdout only; the global handler would enqueue another OTel log on
+	// every failed export.
+	diagnostics := slog.New(slog.NewTextHandler(os.Stdout, nil))
+
 	otel.SetErrorHandler(otel.ErrorHandlerFunc(func(err error) {
-		slog.Error("telemetry export error", "error", err)
+		diagnostics.Error("telemetry export error", "error", err)
 	}))
 
 	otel.SetTracerProvider(tracerProvider)

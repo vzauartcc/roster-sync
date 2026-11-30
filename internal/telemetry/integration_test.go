@@ -10,6 +10,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"go.opentelemetry.io/otel"
 )
 
 type collector struct {
@@ -164,5 +166,39 @@ func TestShutdownIsBoundedWhenCollectorHangs(t *testing.T) {
 
 	if elapsed := time.Since(start); elapsed > shutdownTimeout+2*time.Second {
 		t.Errorf("shutdown took %s, want <= %s", elapsed, shutdownTimeout+2*time.Second)
+	}
+}
+
+func TestExportErrorHandlerDoesNotFanOut(t *testing.T) {
+	var captured bytes.Buffer
+
+	previous := slog.Default()
+
+	slog.SetDefault(slog.New(slog.NewTextHandler(&captured, nil)))
+
+	t.Cleanup(func() {
+		slog.SetDefault(previous)
+	})
+
+	server := httptest.NewServer(http.NotFoundHandler())
+	defer server.Close()
+
+	t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", server.URL)
+	t.Setenv("OTEL_EXPORTER_OTLP_PROTOCOL", "http/protobuf")
+
+	shutdown, err := Init(context.Background(), Options{ServiceName: testServiceName})
+	if err != nil {
+		t.Fatalf("Init() error = %v", err)
+	}
+
+	otel.GetErrorHandler().Handle(context.Canceled)
+
+	if captured.Len() != 0 {
+		t.Errorf("export error reached the global slog handler: %q", captured.String())
+	}
+
+	err = shutdown(context.Background())
+	if err != nil {
+		t.Fatalf("shutdown() error = %v", err)
 	}
 }
