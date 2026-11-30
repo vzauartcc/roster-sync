@@ -338,7 +338,7 @@ func (c *Client) newZauAuthRequest(
 		return nil, fmt.Errorf("error creating request: %w", err)
 	}
 
-	req.Header.Set("Authorization", "Bearer "+c.generateJWT())
+	req.Header.Set("Authorization", "Bearer "+c.generateJWT(ctx))
 
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", "roster-sync/1.0")
@@ -347,12 +347,12 @@ func (c *Client) newZauAuthRequest(
 	return req, nil
 }
 
-func (c *Client) generateJWT() string {
+func (c *Client) generateJWT(ctx context.Context) string {
 	key := []byte(c.apiKey)
 
 	signer, err := jwt.NewSignerHS(jwt.HS256, key)
 	if err != nil {
-		slog.Error("error generating jwt", "error", err)
+		slog.ErrorContext(ctx, "error generating jwt", "error", err)
 
 		return ""
 	}
@@ -366,7 +366,7 @@ func (c *Client) generateJWT() string {
 
 	token, err := builder.Build(claims)
 	if err != nil {
-		slog.Error("error signing jwt", "error", err)
+		slog.ErrorContext(ctx, "error signing jwt", "error", err)
 
 		return ""
 	}
