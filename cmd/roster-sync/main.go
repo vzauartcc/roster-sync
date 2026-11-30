@@ -26,20 +26,28 @@ const (
 )
 
 func main() {
-	// Initialize telemetry early so every log line and span is exported.
 	ctx := context.Background()
 
-	shutdown, err := telemetry.Init(ctx, telemetry.ServiceName)
+	cfg := config.Load(ctx)
+
+	serviceName := cfg.Telemetry.ServiceName
+	if serviceName == "" {
+		serviceName = telemetry.DefaultServiceName
+	}
+
+	shutdown, err := telemetry.Init(ctx, telemetry.Options{
+		ServiceName:        serviceName,
+		SDKDisabled:        cfg.Telemetry.SDKDisabled,
+		ResourceAttributes: cfg.Telemetry.ResourceAttributes,
+		AppVersion:         cfg.AppVersion,
+	})
 	if err != nil {
 		slog.ErrorContext(ctx, "failed to initialize telemetry, continuing without it", "error", err)
 
 		shutdown = func(context.Context) error { return nil }
 	}
 
-	// Set up fan-out handler (stdout + OTLP)
-	slog.SetDefault(slog.New(telemetry.NewFanoutHandler(telemetry.ServiceName)))
-
-	cfg := config.Load()
+	slog.SetDefault(slog.New(telemetry.NewFanoutHandler(serviceName)))
 
 	slog.InfoContext(ctx, "roster-sync starting")
 
@@ -63,8 +71,7 @@ func main() {
 		runCtx, runCancel := context.WithTimeout(ctx, runTimeout)
 		defer runCancel()
 
-		// Start root span for the sync run
-		runCtx, runSpan := telemetry.Tracer().Start(runCtx, "roster-sync.run")
+		runCtx, runSpan := telemetry.Tracer(serviceName).Start(runCtx, "roster-sync.run")
 		defer runSpan.End()
 
 		result, err := rostersync.Run(runCtx, vatusaClient, zauClient, time.Now())
@@ -118,13 +125,12 @@ func main() {
 
 	<-stopCtx.Done()
 
-	flushTelemetry(shutdown)
-
+	// Flush last; logs emitted after shutdown are dropped.
 	slog.InfoContext(ctx, "bye")
+
+	flushTelemetry(shutdown)
 }
 
-// fatal logs, flushes buffered telemetry and exits. It is the only exit path
-// that flushes, so buffered spans are not lost on a startup failure.
 func fatal(msg string, err error, shutdown func(context.Context) error) {
 	slog.Error(msg, "error", err)
 
@@ -133,8 +139,6 @@ func fatal(msg string, err error, shutdown func(context.Context) error) {
 	os.Exit(1)
 }
 
-// flushTelemetry shuts the providers down, ignoring flush errors: telemetry
-// must never delay or fail termination. Init bounds the flush itself.
 func flushTelemetry(shutdown func(context.Context) error) {
 	if shutdown == nil {
 		return
@@ -146,8 +150,6 @@ func flushTelemetry(shutdown func(context.Context) error) {
 	}
 }
 
-// resultAttributes describes a completed sync run on the root span. Keys use
-// dotted lowercase names to stay consistent with the OTel semantic conventions.
 func resultAttributes(result rostersync.Result) []attribute.KeyValue {
 	return []attribute.KeyValue{
 		attribute.Int64("sync.added", int64(result.Added)),

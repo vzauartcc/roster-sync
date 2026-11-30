@@ -9,7 +9,6 @@ import (
 	"go.opentelemetry.io/contrib/bridges/otelslog"
 )
 
-// multiHandler fans a record out to several handlers.
 type multiHandler struct {
 	handlers []slog.Handler
 }
@@ -18,8 +17,6 @@ func newMultiHandler(handlers ...slog.Handler) *multiHandler {
 	return &multiHandler{handlers: handlers}
 }
 
-// NewFanoutHandler creates a handler that logs to both stdout and OTLP, so
-// lines still reach container logs while also being exported to Loki.
 func NewFanoutHandler(serviceName string) slog.Handler {
 	return newMultiHandler(
 		slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}),

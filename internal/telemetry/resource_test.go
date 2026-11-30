@@ -1,6 +1,7 @@
 package telemetry
 
 import (
+	"os"
 	"testing"
 
 	"go.opentelemetry.io/otel/attribute"
@@ -10,20 +11,31 @@ import (
 const (
 	testServiceName = "zau-roster-sync"
 	testVersion     = "v1.2.3"
-	testPodName     = "pod-1"
 	testEnvironment = "production"
 )
 
-func TestStandardResourceAttributes(t *testing.T) {
-	t.Setenv("APP_VERSION", testVersion)
-	t.Setenv("POD_NAME", testPodName)
-	t.Setenv("OTEL_RESOURCE_ATTRIBUTES", legacyDeploymentEnvironmentKey+"="+testEnvironment)
+func hostname(t *testing.T) string {
+	t.Helper()
 
-	attributes := standardResourceAttributes(testServiceName)
+	name, err := os.Hostname()
+	if err != nil {
+		t.Fatalf("os.Hostname() error = %v", err)
+	}
+
+	return name
+}
+
+func TestStandardResourceAttributes(t *testing.T) {
+	attributes := standardResourceAttributes(Options{
+		ServiceName:        testServiceName,
+		AppVersion:         testVersion,
+		ResourceAttributes: legacyDeploymentEnvironmentKey + "=" + testEnvironment,
+	})
+
 	want := map[attribute.Key]string{
 		semconv.ServiceNameKey:                        testServiceName,
 		semconv.ServiceVersionKey:                     testVersion,
-		semconv.ServiceInstanceIDKey:                  testPodName,
+		semconv.ServiceInstanceIDKey:                  hostname(t),
 		semconv.DeploymentEnvironmentNameKey:          testEnvironment,
 		attribute.Key(legacyDeploymentEnvironmentKey): testEnvironment,
 	}
@@ -60,30 +72,24 @@ func TestDeploymentEnvironment(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			t.Setenv("OTEL_RESOURCE_ATTRIBUTES", test.raw)
-
-			got := deploymentEnvironment()
+			got := deploymentEnvironment(test.raw)
 			if got != test.want {
-				t.Errorf("deploymentEnvironment() = %q, want %q", got, test.want)
+				t.Errorf("deploymentEnvironment(%q) = %q, want %q", test.raw, got, test.want)
 			}
 		})
 	}
 }
 
 func TestServiceVersionUsesAppVersion(t *testing.T) {
-	t.Setenv("APP_VERSION", testVersion)
-
-	got := serviceVersion()
+	got := serviceVersion(testVersion)
 	if got != testVersion {
-		t.Errorf("serviceVersion() = %q, want %q", got, testVersion)
+		t.Errorf("serviceVersion(%q) = %q, want %q", testVersion, got, testVersion)
 	}
 }
 
-func TestServiceInstanceIDUsesPodName(t *testing.T) {
-	t.Setenv("POD_NAME", testPodName)
-
+func TestServiceInstanceIDUsesHostname(t *testing.T) {
 	got := serviceInstanceID()
-	if got != testPodName {
-		t.Errorf("serviceInstanceID() = %q, want %q", got, testPodName)
+	if got != hostname(t) {
+		t.Errorf("serviceInstanceID() = %q, want %q", got, hostname(t))
 	}
 }

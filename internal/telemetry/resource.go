@@ -18,12 +18,12 @@ const (
 	unknownServiceInstanceIdentifier = "unknown"
 )
 
-func standardResourceAttributes(serviceName string) []attribute.KeyValue {
-	environment := deploymentEnvironment()
+func standardResourceAttributes(opts Options) []attribute.KeyValue {
+	environment := deploymentEnvironment(opts.ResourceAttributes)
 
 	return []attribute.KeyValue{
-		semconv.ServiceName(serviceName),
-		semconv.ServiceVersion(serviceVersion()),
+		semconv.ServiceName(opts.ServiceName),
+		semconv.ServiceVersion(serviceVersion(opts.AppVersion)),
 		semconv.ServiceInstanceID(serviceInstanceID()),
 		semconv.DeploymentEnvironmentName(environment),
 		// Legacy key kept alongside the semconv one: Grafana queries still use it.
@@ -31,10 +31,8 @@ func standardResourceAttributes(serviceName string) []attribute.KeyValue {
 	}
 }
 
-// deploymentEnvironment is the single reader of OTEL_RESOURCE_ATTRIBUTES for
-// this service; no resource detector re-parses the same variable.
-func deploymentEnvironment() string {
-	for entry := range strings.SplitSeq(os.Getenv("OTEL_RESOURCE_ATTRIBUTES"), ",") {
+func deploymentEnvironment(resourceAttributes string) string {
+	for entry := range strings.SplitSeq(resourceAttributes, ",") {
 		key, value, found := strings.Cut(entry, "=")
 		if !found {
 			continue
@@ -60,8 +58,8 @@ func deploymentEnvironment() string {
 	return defaultDeploymentEnvironment
 }
 
-func serviceVersion() string {
-	version := strings.TrimSpace(os.Getenv("APP_VERSION"))
+func serviceVersion(appVersion string) string {
+	version := strings.TrimSpace(appVersion)
 	if version != "" {
 		return version
 	}
@@ -86,7 +84,6 @@ func serviceVersion() string {
 	return runtime.Version()
 }
 
-// buildVersion is the VCS revision baked into the binary at build time.
 type buildVersion struct {
 	revision string
 	modified bool
@@ -108,11 +105,6 @@ func buildInfoVersion(info *debug.BuildInfo) buildVersion {
 }
 
 func serviceInstanceID() string {
-	podName := strings.TrimSpace(os.Getenv("POD_NAME"))
-	if podName != "" {
-		return podName
-	}
-
 	hostname, err := os.Hostname()
 	if err != nil || hostname == "" {
 		return unknownServiceInstanceIdentifier
