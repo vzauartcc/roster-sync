@@ -571,3 +571,30 @@ func TestFetchRosterPropagatesTraceContext(t *testing.T) {
 		t.Errorf("expected 1 HTTP span parented to the caller, got %d", children)
 	}
 }
+
+func TestFetchRosterReturnsJWTErrorWithoutRequest(t *testing.T) {
+	var requests int
+
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+		requests++
+
+		writer.Header().Set("Content-Type", "application/json")
+		_, _ = writer.Write([]byte(`{"home":[],"visiting":[],"removed":[]}`))
+	}))
+	defer server.Close()
+
+	client := NewClient(server.URL, "", nil)
+
+	_, err := client.FetchRoster(context.Background())
+	if err == nil {
+		t.Fatal("expected JWT error with empty API key")
+	}
+
+	if !strings.Contains(err.Error(), "generate jwt") {
+		t.Errorf("error = %q, want generate jwt context", err)
+	}
+
+	if requests != 0 {
+		t.Errorf("expected no HTTP requests, got %d", requests)
+	}
+}

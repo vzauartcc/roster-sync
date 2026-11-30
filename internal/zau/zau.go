@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -281,7 +280,12 @@ func (c *Client) newZauAuthRequest(
 		return nil, fmt.Errorf("error creating request: %w", err)
 	}
 
-	req.Header.Set("Authorization", "Bearer "+c.generateJWT(ctx))
+	token, err := c.generateJWT()
+	if err != nil {
+		return nil, fmt.Errorf("generate jwt: %w", err)
+	}
+
+	req.Header.Set("Authorization", "Bearer "+token)
 
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", "roster-sync/1.0")
@@ -290,14 +294,10 @@ func (c *Client) newZauAuthRequest(
 	return req, nil
 }
 
-func (c *Client) generateJWT(ctx context.Context) string {
-	key := []byte(c.apiKey)
-
-	signer, err := jwt.NewSignerHS(jwt.HS256, key)
+func (c *Client) generateJWT() (string, error) {
+	signer, err := jwt.NewSignerHS(jwt.HS256, []byte(c.apiKey))
 	if err != nil {
-		slog.ErrorContext(ctx, "error generating jwt", "error", err)
-
-		return ""
+		return "", fmt.Errorf("create signer: %w", err)
 	}
 
 	claims := &jwt.RegisteredClaims{
@@ -305,14 +305,10 @@ func (c *Client) generateJWT(ctx context.Context) string {
 		Subject:   "roster-sync",
 	}
 
-	builder := jwt.NewBuilder(signer)
-
-	token, err := builder.Build(claims)
+	token, err := jwt.NewBuilder(signer).Build(claims)
 	if err != nil {
-		slog.ErrorContext(ctx, "error signing jwt", "error", err)
-
-		return ""
+		return "", fmt.Errorf("build token: %w", err)
 	}
 
-	return token.String()
+	return token.String(), nil
 }
