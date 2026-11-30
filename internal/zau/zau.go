@@ -48,13 +48,10 @@ func (c *Client) SetHomeController(
 	member bool,
 	joinDate time.Time,
 ) error {
-	slog.InfoContext(ctx, "setting home status", "cid", cid, "rostered", member)
-
 	return c.sendData(
 		ctx,
 		http.MethodPatch,
 		fmt.Sprintf("/controller/%d/member", cid),
-		cid,
 		MemberControllerPayload{
 			JoinDate: joinDate,
 			IsMember: member,
@@ -68,13 +65,10 @@ func (c *Client) SetVisitingController(
 	visiting bool,
 	homeFacility string,
 ) error {
-	slog.InfoContext(ctx, "setting visiting status", "cid", cid, "visiting", visiting)
-
 	return c.sendData(
 		ctx,
 		http.MethodPatch,
 		fmt.Sprintf("/controller/%d/visit", cid),
-		cid,
 		VisitControllerPayload{
 			HomeFacility: homeFacility,
 			IsVisitor:    visiting,
@@ -83,13 +77,10 @@ func (c *Client) SetVisitingController(
 }
 
 func (c *Client) SetRating(ctx context.Context, cid int, rating int) error {
-	slog.InfoContext(ctx, "setting rating", "cid", cid, "rating", rating)
-
 	return c.sendData(
 		ctx,
 		http.MethodPatch,
 		fmt.Sprintf("/controller/%d/rating", cid),
-		cid,
 		RatingControllerPayload{
 			Rating: rating,
 		},
@@ -105,21 +96,10 @@ func (c *Client) SetCoreDetails(
 	allowEmails bool,
 	namePrivacy bool,
 ) error {
-	slog.InfoContext(ctx,
-		"setting core details",
-		"cid", cid,
-		"fname", fname,
-		"lname", lname,
-		"email", email,
-		"broadcast_opted_in", allowEmails,
-		"name_privacy", namePrivacy,
-	)
-
 	return c.sendData(
 		ctx,
 		http.MethodPatch,
 		fmt.Sprintf("/controller/%d", cid),
-		cid,
 		PatchControllerPayload{
 			FName:            fname,
 			LName:            lname,
@@ -131,13 +111,10 @@ func (c *Client) SetCoreDetails(
 }
 
 func (c *Client) SetRoles(ctx context.Context, cid int, roles []string) error {
-	slog.InfoContext(ctx, "setting roles", "cid", cid, "roles", roles)
-
 	return c.sendData(
 		ctx,
 		http.MethodPut,
 		fmt.Sprintf("/controller/%d/roles", cid),
-		cid,
 		RolesControllerPayload{
 			Roles: roles,
 		},
@@ -159,21 +136,10 @@ func (c *Client) CreateUser(
 	joinDate time.Time,
 	roles []string,
 ) error {
-	slog.InfoContext(ctx,
-		"setting home status",
-		"cid", cid,
-		"fname", fname,
-		"lname", lname,
-		"home_controller", member,
-		"visiting", visiting,
-		"rating", rating,
-	)
-
 	return c.sendData(
 		ctx,
 		http.MethodPost,
 		fmt.Sprintf("/controller/%d", cid),
-		cid,
 		PostControllerPayload{
 			CID:              cid,
 			FName:            fname,
@@ -192,13 +158,10 @@ func (c *Client) CreateUser(
 }
 
 func (c *Client) RemoveCerts(ctx context.Context, cid int) error {
-	slog.InfoContext(ctx, "removing certs", "cid", cid)
-
 	return c.sendData(
 		ctx,
 		http.MethodPatch,
 		fmt.Sprintf("/controller/%d/remove-cert", cid),
-		cid,
 		nil,
 	)
 }
@@ -260,7 +223,7 @@ func (c *Client) FetchRoles(ctx context.Context) ([]string, error) {
 	return availableRoles, nil
 }
 
-func (c *Client) sendData(ctx context.Context, method, path string, cid int, data any) error {
+func (c *Client) sendData(ctx context.Context, method, path string, data any) error {
 	var payload []byte
 
 	var err error
@@ -270,8 +233,6 @@ func (c *Client) sendData(ctx context.Context, method, path string, cid int, dat
 	} else {
 		payload, err = json.Marshal(data)
 		if err != nil {
-			slog.ErrorContext(ctx, "error marshalling payload", "method", method, "cid", cid, "error", err)
-
 			return err
 		}
 	}
@@ -280,21 +241,11 @@ func (c *Client) sendData(ctx context.Context, method, path string, cid int, dat
 
 	req, err := c.newZauAuthRequest(ctx, method, path, bodyReader)
 	if err != nil {
-		slog.ErrorContext(ctx, "failed to create request", "method", method, "cid", cid, "error", err)
-
 		return err
 	}
 
 	resp, err := c.hc.Do(req)
 	if err != nil {
-		slog.ErrorContext(ctx,
-			"request failed",
-			"method", method,
-			"path", req.URL.Path,
-			"cid", cid,
-			"error", err,
-		)
-
 		return err
 	}
 
@@ -305,14 +256,6 @@ func (c *Client) sendData(ctx context.Context, method, path string, cid int, dat
 
 	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusCreated {
 		responseBody, _ := io.ReadAll(resp.Body)
-		slog.ErrorContext(ctx,
-			"request failed with non-success status",
-			"method", method,
-			"path", req.URL.Path,
-			"cid", cid,
-			"status", resp.Status,
-			"response", string(responseBody),
-		)
 
 		return fmt.Errorf("status %s: %s: %w", resp.Status, responseBody, ErrRequestFailed)
 	}

@@ -3,11 +3,16 @@ package sync
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"time"
 
 	"github.com/vzauartcc/roster-sync/internal/vatusa"
 	"github.com/vzauartcc/roster-sync/internal/zau"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/trace"
 )
 
 // homeMembership is the VATUSA membership value for home controllers.
@@ -16,6 +21,7 @@ const homeMembership = "home"
 var (
 	ErrEmptyVatusaRoster = errors.New("empty VATUSA roster")
 	ErrEmptyZauRoster    = errors.New("empty ZAU roster")
+	errUnknownOperation  = errors.New("unknown operation kind")
 )
 
 // Run performs a single roster sync: fetch both rosters, compute the plan,
@@ -85,7 +91,18 @@ func Run(
 func apply(ctx context.Context, zauClient *zau.Client, ops []Operation, now time.Time) Result {
 	var result Result
 
-	for _, operation := range ops {
+	tracer := otel.Tracer("github.com/vzauartcc/roster-sync/internal/sync")
+
+	for i, operation := range ops {
+		opCtx, span := tracer.Start(ctx, "sync.apply_operation",
+			trace.WithAttributes(
+				attribute.String("sync.op", operation.Kind.String()),
+				attribute.Int("controller.cid", operation.CID),
+				attribute.Int("sync.index", i+1),
+				attribute.Int("sync.total", len(ops)),
+			),
+		)
+
 		var err error
 
 		switch operation.Kind {
@@ -93,7 +110,7 @@ func apply(ctx context.Context, zauClient *zau.Client, ops []Operation, now time
 			vUser := operation.VUser
 
 			err = zauClient.CreateUser(
-				ctx,
+				opCtx,
 				vUser.CID,
 				vUser.FName,
 				vUser.LName,
@@ -114,7 +131,7 @@ func apply(ctx context.Context, zauClient *zau.Client, ops []Operation, now time
 			vUser := operation.VUser
 
 			err = zauClient.SetCoreDetails(
-				ctx,
+				opCtx,
 				vUser.CID,
 				vUser.FName,
 				vUser.LName,
@@ -128,7 +145,7 @@ func apply(ctx context.Context, zauClient *zau.Client, ops []Operation, now time
 		case OpUpdateMembership:
 			vUser := operation.VUser
 
-			err = zauClient.SetHomeController(ctx, vUser.CID, true, vUser.FacilityJoinDate)
+			err = zauClient.SetHomeController(opCtx, vUser.CID, true, vUser.FacilityJoinDate)
 			if err == nil {
 				result.MadeMember++
 			}
@@ -136,7 +153,7 @@ func apply(ctx context.Context, zauClient *zau.Client, ops []Operation, now time
 			vUser := operation.VUser
 
 			err = zauClient.SetVisitingController(
-				ctx,
+				opCtx,
 				vUser.CID,
 				vUser.Membership != homeMembership,
 				vUser.Facility,
@@ -147,40 +164,51 @@ func apply(ctx context.Context, zauClient *zau.Client, ops []Operation, now time
 		case OpUpdateRating:
 			vUser := operation.VUser
 
-			err = zauClient.SetRating(ctx, vUser.CID, vUser.Rating)
+			err = zauClient.SetRating(opCtx, vUser.CID, vUser.Rating)
 			if err == nil {
 				result.UpdatedRating++
 			}
 		case OpUpdateRoles:
-			err = zauClient.SetRoles(ctx, operation.CID, operation.Roles)
+			err = zauClient.SetRoles(opCtx, operation.CID, operation.Roles)
 			if err == nil {
 				result.UpdatedRoles++
 			}
 		case OpRemoveMember:
-			err = zauClient.SetHomeController(ctx, operation.CID, false, now)
+			err = zauClient.SetHomeController(opCtx, operation.CID, false, now)
 			if err == nil {
 				result.RemovedMember++
 			}
 		case OpRemoveCerts:
-			err = zauClient.RemoveCerts(ctx, operation.CID)
+			err = zauClient.RemoveCerts(opCtx, operation.CID)
 			if err == nil {
 				result.CertsRemoved++
 			}
 		case OpAddACE:
-			err = zauClient.SetRoles(ctx, operation.CID, operation.Roles)
+			err = zauClient.SetRoles(opCtx, operation.CID, operation.Roles)
 			if err == nil {
 				result.ACEGrants++
 			}
+		default:
+			err = fmt.Errorf("%w %d", errUnknownOperation, operation.Kind)
+		}
+
+		logAttrs := []any{
+			"op", operation.Kind.String(),
+			"cid", operation.CID,
+			"index", i + 1,
+			"total", len(ops),
 		}
 
 		if err != nil {
-			slog.ErrorContext(ctx,
-				"failed to apply operation",
-				"op", operation.Kind,
-				"cid", operation.CID,
-				"error", err,
-			)
+			span.RecordError(err)
+			span.SetStatus(codes.Error, err.Error())
+			slog.ErrorContext(opCtx, "failed to apply operation", append(logAttrs, "error", err)...)
+		} else {
+			span.SetStatus(codes.Ok, "")
+			slog.InfoContext(opCtx, "applied operation", logAttrs...)
 		}
+
+		span.End()
 	}
 
 	return result

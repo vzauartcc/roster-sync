@@ -72,9 +72,15 @@ func main() {
 		defer runCancel()
 
 		runCtx, runSpan := telemetry.Tracer(serviceName).Start(runCtx, "roster-sync.run")
-		defer runSpan.End()
 
-		result, err := rostersync.Run(runCtx, vatusaClient, zauClient, time.Now())
+		var result rostersync.Result
+
+		defer func() {
+			runSpan.SetAttributes(resultAttributes(result)...)
+			runSpan.End()
+		}()
+
+		result, err = rostersync.Run(runCtx, vatusaClient, zauClient, time.Now())
 		if err != nil {
 			slog.ErrorContext(runCtx, "roster sync failed", "error", err)
 
@@ -84,7 +90,6 @@ func main() {
 			return
 		}
 
-		runSpan.SetAttributes(resultAttributes(result)...)
 		runSpan.SetStatus(codes.Ok, "")
 
 		logCounts(runCtx, result)
