@@ -12,6 +12,9 @@ RUN CGO_ENABLED=0 GOOS=linux go build -v -o roster-sync ./cmd/roster-sync/main.g
 
 FROM gcr.io/distroless/static-debian13
 
+ARG APP_VERSION
+ENV APP_VERSION=${APP_VERSION}
+
 COPY --from=builder /app/roster-sync /
 
 ENTRYPOINT ["./roster-sync"]
