@@ -7,12 +7,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log/slog"
 	"net/http"
 	"strings"
 	"time"
 
 	"github.com/cristalhq/jwt/v5"
+	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 )
 
 var (
@@ -28,7 +28,10 @@ type Client struct {
 
 func NewClient(baseURL, apiKey string, httpClient *http.Client) *Client {
 	if httpClient == nil {
-		httpClient = &http.Client{Timeout: 10 * time.Second}
+		httpClient = &http.Client{
+			Timeout:   10 * time.Second,
+			Transport: otelhttp.NewTransport(http.DefaultTransport),
+		}
 	}
 
 	return &Client{
@@ -44,13 +47,10 @@ func (c *Client) SetHomeController(
 	member bool,
 	joinDate time.Time,
 ) error {
-	slog.Info("setting home status", "cid", cid, "rostered", member)
-
 	return c.sendData(
 		ctx,
 		http.MethodPatch,
 		fmt.Sprintf("/controller/%d/member", cid),
-		cid,
 		MemberControllerPayload{
 			JoinDate: joinDate,
 			IsMember: member,
@@ -64,13 +64,10 @@ func (c *Client) SetVisitingController(
 	visiting bool,
 	homeFacility string,
 ) error {
-	slog.Info("setting visiting status", "cid", cid, "visiting", visiting)
-
 	return c.sendData(
 		ctx,
 		http.MethodPatch,
 		fmt.Sprintf("/controller/%d/visit", cid),
-		cid,
 		VisitControllerPayload{
 			HomeFacility: homeFacility,
 			IsVisitor:    visiting,
@@ -79,13 +76,10 @@ func (c *Client) SetVisitingController(
 }
 
 func (c *Client) SetRating(ctx context.Context, cid int, rating int) error {
-	slog.Info("setting rating", "cid", cid, "rating", rating)
-
 	return c.sendData(
 		ctx,
 		http.MethodPatch,
 		fmt.Sprintf("/controller/%d/rating", cid),
-		cid,
 		RatingControllerPayload{
 			Rating: rating,
 		},
@@ -101,27 +95,10 @@ func (c *Client) SetCoreDetails(
 	allowEmails bool,
 	namePrivacy bool,
 ) error {
-	slog.Info(
-		"setting core details",
-		"cid",
-		cid,
-		"fname",
-		fname,
-		"lname",
-		lname,
-		"email",
-		email,
-		"broadcast_opted_in",
-		allowEmails,
-		"name_privacy",
-		namePrivacy,
-	)
-
 	return c.sendData(
 		ctx,
 		http.MethodPatch,
 		fmt.Sprintf("/controller/%d", cid),
-		cid,
 		PatchControllerPayload{
 			FName:            fname,
 			LName:            lname,
@@ -133,13 +110,10 @@ func (c *Client) SetCoreDetails(
 }
 
 func (c *Client) SetRoles(ctx context.Context, cid int, roles []string) error {
-	slog.Info("setting roles", "cid", cid, "roles", roles)
-
 	return c.sendData(
 		ctx,
 		http.MethodPut,
 		fmt.Sprintf("/controller/%d/roles", cid),
-		cid,
 		RolesControllerPayload{
 			Roles: roles,
 		},
@@ -161,27 +135,10 @@ func (c *Client) CreateUser(
 	joinDate time.Time,
 	roles []string,
 ) error {
-	slog.Info(
-		"setting home status",
-		"cid",
-		cid,
-		"fname",
-		fname,
-		"lname",
-		lname,
-		"home_controller",
-		member,
-		"visiting",
-		visiting,
-		"rating",
-		rating,
-	)
-
 	return c.sendData(
 		ctx,
 		http.MethodPost,
 		fmt.Sprintf("/controller/%d", cid),
-		cid,
 		PostControllerPayload{
 			CID:              cid,
 			FName:            fname,
@@ -200,13 +157,10 @@ func (c *Client) CreateUser(
 }
 
 func (c *Client) RemoveCerts(ctx context.Context, cid int) error {
-	slog.Info("removing certs", "cid", cid)
-
 	return c.sendData(
 		ctx,
 		http.MethodPatch,
 		fmt.Sprintf("/controller/%d/remove-cert", cid),
-		cid,
 		nil,
 	)
 }
@@ -268,7 +222,7 @@ func (c *Client) FetchRoles(ctx context.Context) ([]string, error) {
 	return availableRoles, nil
 }
 
-func (c *Client) sendData(ctx context.Context, method, path string, cid int, data any) error {
+func (c *Client) sendData(ctx context.Context, method, path string, data any) error {
 	var payload []byte
 
 	var err error
@@ -278,8 +232,6 @@ func (c *Client) sendData(ctx context.Context, method, path string, cid int, dat
 	} else {
 		payload, err = json.Marshal(data)
 		if err != nil {
-			slog.Error("error marshalling payload", "method", method, "cid", cid, "error", err)
-
 			return err
 		}
 	}
@@ -288,21 +240,11 @@ func (c *Client) sendData(ctx context.Context, method, path string, cid int, dat
 
 	req, err := c.newZauAuthRequest(ctx, method, path, bodyReader)
 	if err != nil {
-		slog.Error("failed to create request", "method", method, "cid", cid, "error", err)
-
 		return err
 	}
 
 	resp, err := c.hc.Do(req)
 	if err != nil {
-		slog.Error(
-			"request failed",
-			"method", method,
-			"path", req.URL.Path,
-			"cid", cid,
-			"error", err,
-		)
-
 		return err
 	}
 
@@ -313,14 +255,6 @@ func (c *Client) sendData(ctx context.Context, method, path string, cid int, dat
 
 	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusCreated {
 		responseBody, _ := io.ReadAll(resp.Body)
-		slog.Error(
-			"request failed with non-success status",
-			"method", method,
-			"path", req.URL.Path,
-			"cid", cid,
-			"status", resp.Status,
-			"response", string(responseBody),
-		)
 
 		return fmt.Errorf("status %s: %s: %w", resp.Status, responseBody, ErrRequestFailed)
 	}
@@ -346,7 +280,12 @@ func (c *Client) newZauAuthRequest(
 		return nil, fmt.Errorf("error creating request: %w", err)
 	}
 
-	req.Header.Set("Authorization", "Bearer "+c.generateJWT())
+	token, err := c.generateJWT()
+	if err != nil {
+		return nil, fmt.Errorf("generate jwt: %w", err)
+	}
+
+	req.Header.Set("Authorization", "Bearer "+token)
 
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", "roster-sync/1.0")
@@ -355,14 +294,10 @@ func (c *Client) newZauAuthRequest(
 	return req, nil
 }
 
-func (c *Client) generateJWT() string {
-	key := []byte(c.apiKey)
-
-	signer, err := jwt.NewSignerHS(jwt.HS256, key)
+func (c *Client) generateJWT() (string, error) {
+	signer, err := jwt.NewSignerHS(jwt.HS256, []byte(c.apiKey))
 	if err != nil {
-		slog.Error("error generating jwt", "error", err)
-
-		return ""
+		return "", fmt.Errorf("create signer: %w", err)
 	}
 
 	claims := &jwt.RegisteredClaims{
@@ -370,14 +305,10 @@ func (c *Client) generateJWT() string {
 		Subject:   "roster-sync",
 	}
 
-	builder := jwt.NewBuilder(signer)
-
-	token, err := builder.Build(claims)
+	token, err := jwt.NewBuilder(signer).Build(claims)
 	if err != nil {
-		slog.Error("error signing jwt", "error", err)
-
-		return ""
+		return "", fmt.Errorf("build token: %w", err)
 	}
 
-	return token.String()
+	return token.String(), nil
 }

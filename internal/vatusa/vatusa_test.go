@@ -8,6 +8,11 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/propagation"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 )
 
 func TestNewClientDefaultsToTimeout(t *testing.T) {
@@ -252,5 +257,58 @@ func TestFetchRosterReturnsErrorOnInvalidJSON(t *testing.T) {
 	_, err := client.FetchRoster(context.Background())
 	if err == nil {
 		t.Fatal("expected error on invalid JSON")
+	}
+}
+
+func TestFetchRosterPropagatesTraceContext(t *testing.T) {
+	var gotTraceparent string
+
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, req *http.Request) {
+		gotTraceparent = req.Header.Get("Traceparent")
+
+		writer.Header().Set("Content-Type", "application/json")
+		_, _ = writer.Write([]byte(`{"testing":false,"data":[]}`))
+	}))
+	defer server.Close()
+
+	recorder := tracetest.NewSpanRecorder()
+	provider := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder))
+	previousProvider := otel.GetTracerProvider()
+	previousPropagator := otel.GetTextMapPropagator()
+
+	otel.SetTracerProvider(provider)
+	otel.SetTextMapPropagator(propagation.TraceContext{})
+
+	t.Cleanup(func() {
+		otel.SetTracerProvider(previousProvider)
+		otel.SetTextMapPropagator(previousPropagator)
+	})
+
+	ctx, parent := provider.Tracer("test").Start(context.Background(), "parent")
+
+	client := NewClient(server.URL, "secret", nil)
+
+	_, err := client.FetchRoster(ctx)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	parent.End()
+
+	wantTraceID := parent.SpanContext().TraceID().String()
+	if !strings.Contains(gotTraceparent, wantTraceID) {
+		t.Errorf("traceparent = %q, want trace ID %q", gotTraceparent, wantTraceID)
+	}
+
+	var children int
+
+	for _, span := range recorder.Ended() {
+		if span.Parent().SpanID() == parent.SpanContext().SpanID() {
+			children++
+		}
+	}
+
+	if children != 1 {
+		t.Errorf("expected 1 HTTP span parented to the caller, got %d", children)
 	}
 }

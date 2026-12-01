@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"net/http"
 	"time"
+
+	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 )
 
 var (
@@ -23,7 +25,10 @@ type Client struct {
 
 func NewClient(url, apiKey string, httpClient *http.Client) *Client {
 	if httpClient == nil {
-		httpClient = &http.Client{Timeout: 30 * time.Second}
+		httpClient = &http.Client{
+			Timeout:   30 * time.Second,
+			Transport: otelhttp.NewTransport(http.DefaultTransport),
+		}
 	}
 
 	return &Client{
@@ -46,7 +51,9 @@ func (c *Client) FetchRoster(ctx context.Context) ([]Controller, error) {
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("%w: %s", ErrInvalidStatus, resp.Status)
+		err := fmt.Errorf("%w: %s", ErrInvalidStatus, resp.Status)
+
+		return nil, err
 	}
 
 	var vatusaData Roster
@@ -72,7 +79,9 @@ func (c *Client) FetchACE(ctx context.Context) ([]int, error) {
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("%w: %s", ErrInvalidStatus, resp.Status)
+		err := fmt.Errorf("%w: %s", ErrInvalidStatus, resp.Status)
+
+		return nil, err
 	}
 
 	var aceData ACERoster
@@ -103,7 +112,9 @@ func (c *Client) FetchFacilityInfo(ctx context.Context) (*FacilityInfo, error) {
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("%w: %s", ErrInvalidStatus, resp.Status)
+		err := fmt.Errorf("%w: %s", ErrInvalidStatus, resp.Status)
+
+		return nil, err
 	}
 
 	var facilityData Facility

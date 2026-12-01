@@ -13,8 +13,11 @@ import (
 
 	"github.com/vzauartcc/roster-sync/internal/config"
 	rostersync "github.com/vzauartcc/roster-sync/internal/sync"
+	"github.com/vzauartcc/roster-sync/internal/telemetry"
 	"github.com/vzauartcc/roster-sync/internal/vatusa"
 	"github.com/vzauartcc/roster-sync/internal/zau"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
 )
 
 const (
@@ -23,20 +26,37 @@ const (
 )
 
 func main() {
-	slog.SetDefault(
-		slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo})),
-	)
+	ctx := context.Background()
 
-	cfg := config.Load()
+	cfg := config.Load(ctx)
 
-	slog.Info("roster-sync starting")
+	serviceName := cfg.Telemetry.ServiceName
+	if serviceName == "" {
+		serviceName = telemetry.DefaultServiceName
+	}
 
-	ctx, cancel := context.WithCancel(context.Background())
+	shutdown, err := telemetry.Init(ctx, telemetry.Options{
+		ServiceName:        serviceName,
+		SDKDisabled:        cfg.Telemetry.SDKDisabled,
+		ResourceAttributes: cfg.Telemetry.ResourceAttributes,
+		AppVersion:         cfg.AppVersion,
+	})
+	if err != nil {
+		slog.ErrorContext(ctx, "failed to initialize telemetry, continuing without it", "error", err)
+
+		shutdown = func(context.Context) error { return nil }
+	}
+
+	slog.SetDefault(slog.New(telemetry.NewFanoutHandler(serviceName)))
+
+	slog.InfoContext(ctx, "roster-sync starting")
+
+	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
 	loc, err := time.LoadLocation("America/Chicago")
 	if err != nil {
-		fatal("failed to load timezone", err)
+		fatal("failed to load timezone", err, shutdown)
 	}
 
 	vatusaClient := vatusa.NewClient(cfg.VatusaAPIURL, cfg.VatusaAPIKey, nil)
@@ -51,14 +71,28 @@ func main() {
 		runCtx, runCancel := context.WithTimeout(ctx, runTimeout)
 		defer runCancel()
 
-		result, err := rostersync.Run(runCtx, vatusaClient, zauClient, time.Now())
+		runCtx, runSpan := telemetry.Tracer(serviceName).Start(runCtx, "roster-sync.run")
+
+		var result rostersync.Result
+
+		defer func() {
+			runSpan.SetAttributes(resultAttributes(result)...)
+			runSpan.End()
+		}()
+
+		result, err = rostersync.Run(runCtx, vatusaClient, zauClient, time.Now())
 		if err != nil {
-			slog.Error("roster sync failed", "error", err)
+			slog.ErrorContext(runCtx, "roster sync failed", "error", err)
+
+			runSpan.RecordError(err)
+			runSpan.SetStatus(codes.Error, err.Error())
 
 			return
 		}
 
-		logCounts(result)
+		runSpan.SetStatus(codes.Ok, "")
+
+		logCounts(runCtx, result)
 	}
 
 	runner := cron.New(
@@ -68,19 +102,19 @@ func main() {
 
 	_, err = runner.AddFunc(syncSchedule, run)
 	if err != nil {
-		fatal("failed to schedule roster sync", err)
+		fatal("failed to schedule roster sync", err, shutdown)
 	}
 
 	runner.Start()
 
 	if cfg.LocalDevEnv != "" {
-		slog.Info("invoked from script, running initial sync")
+		slog.InfoContext(ctx, "invoked from script, running initial sync")
 
 		zauClient = zau.NewClient("https://devapi.zauartcc.org", cfg.ZauAPIKey, nil)
 
 		go run()
 	} else {
-		slog.Info("sleeping until next run")
+		slog.InfoContext(ctx, "sleeping until next run")
 	}
 
 	sigs := make(chan os.Signal, 1)
@@ -88,7 +122,7 @@ func main() {
 
 	<-sigs
 
-	slog.Info("roster-sync shutting down")
+	slog.InfoContext(ctx, "roster-sync shutting down")
 
 	cancel()
 
@@ -96,15 +130,47 @@ func main() {
 
 	<-stopCtx.Done()
 
-	slog.Info("bye")
+	// Flush last; logs emitted after shutdown are dropped.
+	slog.InfoContext(ctx, "bye")
+
+	flushTelemetry(shutdown)
 }
 
-func fatal(msg string, err error) {
+func fatal(msg string, err error, shutdown func(context.Context) error) {
 	slog.Error(msg, "error", err)
+
+	flushTelemetry(shutdown)
+
 	os.Exit(1)
 }
 
-func logCounts(result rostersync.Result) {
+func flushTelemetry(shutdown func(context.Context) error) {
+	if shutdown == nil {
+		return
+	}
+
+	err := shutdown(context.Background())
+	if err != nil {
+		slog.Error("telemetry shutdown failed", "error", err)
+	}
+}
+
+func resultAttributes(result rostersync.Result) []attribute.KeyValue {
+	return []attribute.KeyValue{
+		attribute.Int64("sync.added", int64(result.Added)),
+		attribute.Int64("sync.made_member", int64(result.MadeMember)),
+		attribute.Int64("sync.made_visitor", int64(result.MadeVisitor)),
+		attribute.Int64("sync.updated_core", int64(result.UpdatedCore)),
+		attribute.Int64("sync.updated_rating", int64(result.UpdatedRating)),
+		attribute.Int64("sync.updated_roles", int64(result.UpdatedRoles)),
+		attribute.Int64("sync.removed_member", int64(result.RemovedMember)),
+		attribute.Int64("sync.certs_removed", int64(result.CertsRemoved)),
+		attribute.Int64("sync.ace_grants", int64(result.ACEGrants)),
+		attribute.String("sync.source", "vatusa-zau"),
+	}
+}
+
+func logCounts(ctx context.Context, result rostersync.Result) {
 	attrs := make([]any, 0, 8)
 
 	if result.Added > 0 {
@@ -147,7 +213,7 @@ func logCounts(result rostersync.Result) {
 		return
 	}
 
-	slog.Info("roster sync complete", attrs...)
+	slog.InfoContext(ctx, "roster sync complete", attrs...)
 }
 
 type cronLogger struct{}
