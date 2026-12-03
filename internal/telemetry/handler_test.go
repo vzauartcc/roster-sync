@@ -3,9 +3,14 @@ package telemetry
 import (
 	"bytes"
 	"context"
+	"errors"
 	"log/slog"
 	"strings"
 	"testing"
+)
+
+var errTransportFailed = errors.New(
+	`get "https://vatusa.example.com/facility/ZAU?apikey=err-secret&t=1": dial tcp: refused`,
 )
 
 func TestMultiHandlerFansOutWithAttrsAndGroups(t *testing.T) {
@@ -47,5 +52,32 @@ func TestMultiHandlerEnabledWhenAnyHandlerAcceptsLevel(t *testing.T) {
 
 	if strings.Contains(infoOut.String(), "debug line") {
 		t.Errorf("info handler output %q must not receive the debug record", infoOut.String())
+	}
+}
+
+func TestMultiHandlerRedactsAPIKey(t *testing.T) {
+	var out bytes.Buffer
+
+	handler := newMultiHandler(slog.NewTextHandler(&out, nil))
+
+	slog.New(handler).
+		With("bound", "https://vatusa.example.com/facility/ZAU?apikey=bound-secret").
+		WithGroup("run").
+		Error("request failed",
+			"url", "https://vatusa.example.com/facility/ZAU?apikey=attr-secret&t=1",
+			"error", errTransportFailed,
+			slog.Group("nested", "url", "apikey=group-secret&t=1"),
+		)
+
+	got := out.String()
+
+	for _, leaked := range []string{"bound-secret", "attr-secret", "err-secret", "group-secret"} {
+		if strings.Contains(got, leaked) {
+			t.Errorf("log output leaked %q: %s", leaked, got)
+		}
+	}
+
+	if count := strings.Count(got, "apikey=REDACTED"); count != 4 {
+		t.Errorf("log output = %s, want 4 redacted apikey values, got %d", got, count)
 	}
 }

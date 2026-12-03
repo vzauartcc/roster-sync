@@ -5,9 +5,57 @@ import (
 	"errors"
 	"log/slog"
 	"os"
+	"regexp"
 
 	"go.opentelemetry.io/contrib/bridges/otelslog"
 )
+
+// apiKeyPattern matches the VATUSA apikey query parameter inside log messages and
+// attribute values, including text from *url.Error values.
+var apiKeyPattern = regexp.MustCompile(`(?i)(apikey=)[^&\s"']+`)
+
+func redactSecrets(text string) string {
+	return apiKeyPattern.ReplaceAllString(text, "${1}REDACTED")
+}
+
+func redactAttr(attr slog.Attr) slog.Attr {
+	attr.Value = attr.Value.Resolve()
+
+	switch attr.Value.Kind() {
+	case slog.KindString:
+		return slog.String(attr.Key, redactSecrets(attr.Value.String()))
+	case slog.KindGroup:
+		group := attr.Value.Group()
+		clean := make([]any, 0, len(group))
+
+		for _, nested := range group {
+			clean = append(clean, redactAttr(nested))
+		}
+
+		return slog.Group(attr.Key, clean...)
+	case slog.KindAny:
+		err, ok := attr.Value.Any().(error)
+		if !ok {
+			return attr
+		}
+
+		return slog.String(attr.Key, redactSecrets(err.Error()))
+	default:
+		return attr
+	}
+}
+
+func redactRecord(record slog.Record) slog.Record {
+	clean := slog.NewRecord(record.Time, record.Level, redactSecrets(record.Message), record.PC)
+
+	record.Attrs(func(attr slog.Attr) bool {
+		clean.AddAttrs(redactAttr(attr))
+
+		return true
+	})
+
+	return clean
+}
 
 type multiHandler struct {
 	handlers []slog.Handler
@@ -35,6 +83,8 @@ func (h *multiHandler) Enabled(ctx context.Context, level slog.Level) bool {
 }
 
 func (h *multiHandler) Handle(ctx context.Context, record slog.Record) error {
+	record = redactRecord(record)
+
 	var errs []error
 
 	for _, handler := range h.handlers {
@@ -52,9 +102,14 @@ func (h *multiHandler) Handle(ctx context.Context, record slog.Record) error {
 }
 
 func (h *multiHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
+	clean := make([]slog.Attr, len(attrs))
+	for i, attr := range attrs {
+		clean[i] = redactAttr(attr)
+	}
+
 	newHandlers := make([]slog.Handler, len(h.handlers))
 	for i, handler := range h.handlers {
-		newHandlers[i] = handler.WithAttrs(attrs)
+		newHandlers[i] = handler.WithAttrs(clean)
 	}
 
 	return newMultiHandler(newHandlers...)
