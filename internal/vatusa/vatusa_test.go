@@ -312,3 +312,83 @@ func TestFetchRosterPropagatesTraceContext(t *testing.T) {
 		t.Errorf("expected 1 HTTP span parented to the caller, got %d", children)
 	}
 }
+
+func TestFetchRosterKeepsAPIKeyOutOfSpans(t *testing.T) {
+	var gotQuery string
+
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, req *http.Request) {
+		gotQuery = req.URL.RawQuery
+
+		writer.Header().Set("Content-Type", "application/json")
+		_, _ = writer.Write([]byte(`{"testing":false,"data":[]}`))
+	}))
+	defer server.Close()
+
+	recorder := tracetest.NewSpanRecorder()
+	provider := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder))
+	previousProvider := otel.GetTracerProvider()
+
+	otel.SetTracerProvider(provider)
+
+	t.Cleanup(func() {
+		otel.SetTracerProvider(previousProvider)
+	})
+
+	client := NewClient(server.URL, "secret", nil)
+
+	_, err := client.FetchRoster(context.Background())
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	if !strings.Contains(gotQuery, "apikey=secret") {
+		t.Errorf("wire request lost the api key, query = %q", gotQuery)
+	}
+
+	var sawURL bool
+
+	for _, span := range recorder.Ended() {
+		for _, attr := range span.Attributes() {
+			if attr.Key != "url.full" {
+				continue
+			}
+
+			sawURL = true
+
+			got := attr.Value.AsString()
+			if strings.Contains(got, "secret") {
+				t.Errorf("span url.full leaked the api key: %q", got)
+			}
+
+			if !strings.Contains(got, "apikey=REDACTED") {
+				t.Errorf("span url.full = %q, want apikey=REDACTED", got)
+			}
+		}
+	}
+
+	if !sawURL {
+		t.Fatal("no url.full attribute recorded on the HTTP span")
+	}
+}
+
+func TestFetchRosterKeepsAPIKeyOutOfTransportErrors(t *testing.T) {
+	server := httptest.NewServer(http.NotFoundHandler())
+	serverURL := server.URL
+
+	server.Close()
+
+	client := NewClient(serverURL, "secret", nil)
+
+	_, err := client.FetchRoster(context.Background())
+	if err == nil {
+		t.Fatal("expected a transport error")
+	}
+
+	if strings.Contains(err.Error(), "secret") {
+		t.Errorf("transport error leaked the api key: %q", err.Error())
+	}
+
+	if !strings.Contains(err.Error(), "apikey=REDACTED") {
+		t.Errorf("transport error = %q, want apikey=REDACTED", err.Error())
+	}
+}
