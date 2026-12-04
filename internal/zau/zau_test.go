@@ -26,8 +26,24 @@ const (
 func TestNewClientDefaultsToTimeout(t *testing.T) {
 	client := NewClient("https://zau.example.com", "key", nil)
 
-	if client.hc.Timeout != 10*time.Second {
-		t.Errorf("expected 10s timeout, got %v", client.hc.Timeout)
+	if client.hc.Timeout != 30*time.Second {
+		t.Errorf("expected 30s timeout, got %v", client.hc.Timeout)
+	}
+}
+
+func TestDefaultTransportTuning(t *testing.T) {
+	transport := defaultTransport()
+
+	if transport.ResponseHeaderTimeout != 10*time.Second {
+		t.Errorf("expected 10s response header timeout, got %v", transport.ResponseHeaderTimeout)
+	}
+
+	if transport.IdleConnTimeout != 30*time.Second {
+		t.Errorf("expected 30s idle connection timeout, got %v", transport.IdleConnTimeout)
+	}
+
+	if transport.MaxIdleConnsPerHost != 10 {
+		t.Errorf("expected 10 max idle connections per host, got %d", transport.MaxIdleConnsPerHost)
 	}
 }
 

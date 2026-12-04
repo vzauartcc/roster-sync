@@ -20,6 +20,13 @@ var (
 	ErrRequestFailed = errors.New("request failed")
 )
 
+const (
+	requestTimeout        = 30 * time.Second
+	responseHeaderTimeout = 10 * time.Second
+	idleConnTimeout       = 30 * time.Second
+	maxIdleConnsPerHost   = 10
+)
+
 type Client struct {
 	baseURL string
 	apiKey  string
@@ -29,8 +36,8 @@ type Client struct {
 func NewClient(baseURL, apiKey string, httpClient *http.Client) *Client {
 	if httpClient == nil {
 		httpClient = &http.Client{
-			Timeout:   10 * time.Second,
-			Transport: otelhttp.NewTransport(http.DefaultTransport),
+			Timeout:   requestTimeout,
+			Transport: otelhttp.NewTransport(defaultTransport()),
 		}
 	}
 
@@ -39,6 +46,15 @@ func NewClient(baseURL, apiKey string, httpClient *http.Client) *Client {
 		apiKey:  strings.TrimSpace(apiKey),
 		hc:      httpClient,
 	}
+}
+
+func defaultTransport() *http.Transport {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.ResponseHeaderTimeout = responseHeaderTimeout
+	transport.IdleConnTimeout = idleConnTimeout
+	transport.MaxIdleConnsPerHost = maxIdleConnsPerHost
+
+	return transport
 }
 
 func (c *Client) SetHomeController(
