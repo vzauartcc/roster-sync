@@ -51,8 +51,9 @@ func Plan(
 
 		if isOlderThanSixMonths && hasCertCodes {
 			ops = append(ops, Operation{
-				Kind: OpRemoveCerts,
-				CID:  controller.CID,
+				Kind:  OpRemoveCerts,
+				CID:   controller.CID,
+				ZUser: controller,
 			})
 		}
 	}
@@ -69,8 +70,9 @@ func Plan(
 
 		if _, exists := vatusaCIDs[controller.CID]; !exists {
 			ops = append(ops, Operation{
-				Kind: OpRemoveMember,
-				CID:  controller.CID,
+				Kind:  OpRemoveMember,
+				CID:   controller.CID,
+				ZUser: controller,
 			})
 		}
 	}
@@ -96,6 +98,7 @@ func Plan(
 				Kind:  OpUpdateCore,
 				CID:   vUser.CID,
 				VUser: vUser,
+				ZUser: zUser,
 			})
 		}
 
@@ -104,6 +107,7 @@ func Plan(
 				Kind:  OpUpdateVisit,
 				CID:   vUser.CID,
 				VUser: vUser,
+				ZUser: zUser,
 			})
 		}
 
@@ -112,6 +116,7 @@ func Plan(
 				Kind:  OpUpdateMembership,
 				CID:   vUser.CID,
 				VUser: vUser,
+				ZUser: zUser,
 			})
 		}
 
@@ -120,6 +125,7 @@ func Plan(
 				Kind:  OpUpdateRating,
 				CID:   vUser.CID,
 				VUser: vUser,
+				ZUser: zUser,
 			})
 		}
 

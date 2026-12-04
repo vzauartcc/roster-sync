@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/vzauartcc/roster-sync/internal/vatusa"
@@ -82,6 +83,8 @@ func Run(
 	} else {
 		ops = append(ops, PlanACE(zauRoster, aceCIDs, availableRoles)...)
 	}
+
+	slog.InfoContext(ctx, "sync plan computed", planLogAttrs(ops)...)
 
 	result := apply(ctx, zauClient, ops, now)
 
@@ -192,12 +195,8 @@ func apply(ctx context.Context, zauClient *zau.Client, ops []Operation, now time
 			err = fmt.Errorf("%w %d", errUnknownOperation, operation.Kind)
 		}
 
-		logAttrs := []any{
-			"op", operation.Kind.String(),
-			"cid", operation.CID,
-			"index", i + 1,
-			"total", len(ops),
-		}
+		logAttrs := operationLogAttrs(operation)
+		logAttrs = append(logAttrs, "index", i+1, "total", len(ops))
 
 		if err != nil {
 			span.RecordError(err)
@@ -212,4 +211,137 @@ func apply(ctx context.Context, zauClient *zau.Client, ops []Operation, now time
 	}
 
 	return result
+}
+
+func planLogAttrs(ops []Operation) []any {
+	counts := make(map[OperationKind]int, len(ops))
+	for _, operation := range ops {
+		counts[operation.Kind]++
+	}
+
+	attrs := []any{"total", len(ops)}
+
+	kinds := []OperationKind{
+		OpCreate,
+		OpUpdateCore,
+		OpUpdateMembership,
+		OpUpdateVisit,
+		OpUpdateRating,
+		OpUpdateRoles,
+		OpRemoveMember,
+		OpRemoveCerts,
+		OpAddACE,
+	}
+
+	for _, kind := range kinds {
+		if count := counts[kind]; count > 0 {
+			attrs = append(attrs, kind.String(), count)
+		}
+	}
+
+	return attrs
+}
+
+func operationLogAttrs(operation Operation) []any {
+	attrs := []any{
+		"op", operation.Kind.String(),
+		"cid", operation.CID,
+	}
+
+	switch operation.Kind {
+	case OpCreate:
+		attrs = append(attrs,
+			"rating", operation.VUser.Rating,
+			"homeFacility", operation.VUser.Facility,
+			"visitor", operation.VUser.Membership != homeMembership,
+			"roles", operation.Roles,
+		)
+
+		if !operation.VUser.FacilityJoinDate.IsZero() {
+			attrs = append(attrs, "joinDate", operation.VUser.FacilityJoinDate.Format(time.RFC3339))
+		}
+	case OpUpdateCore:
+		attrs = append(attrs, "changed", changedCoreFields(operation.VUser, operation.ZUser))
+	case OpUpdateMembership:
+		attrs = append(attrs, "member", true)
+
+		if !operation.VUser.FacilityJoinDate.IsZero() {
+			attrs = append(attrs, "joinDate", operation.VUser.FacilityJoinDate.Format(time.RFC3339))
+		}
+	case OpUpdateVisit:
+		attrs = append(attrs,
+			"visitor", operation.VUser.Membership != homeMembership,
+			"homeFacility", operation.VUser.Facility,
+		)
+	case OpUpdateRating:
+		attrs = append(attrs, "from", operation.ZUser.Rating, "to", operation.VUser.Rating)
+	case OpUpdateRoles:
+		attrs = append(attrs, "roles", operation.Roles)
+
+		if added := roleDifference(operation.ZUser.RoleCodes, operation.Roles); len(added) > 0 {
+			attrs = append(attrs, "added", added)
+		}
+	case OpRemoveMember:
+		attrs = append(attrs, "member", false)
+	case OpRemoveCerts:
+		if len(operation.ZUser.CertCodes) > 0 {
+			attrs = append(attrs, "certs", operation.ZUser.CertCodes)
+		}
+	case OpAddACE:
+		attrs = append(attrs, "roles", operation.Roles)
+
+		if added := roleDifference(operation.ZUser.RoleCodes, operation.Roles); len(added) > 0 {
+			attrs = append(attrs, "added", added)
+		}
+	}
+
+	return attrs
+}
+
+func changedCoreFields(vUser vatusa.Controller, zUser zau.User) []string {
+	fields := make([]string, 0, 5)
+
+	if vUser.FName != zUser.FName {
+		fields = append(fields, "fname")
+	}
+
+	if vUser.LName != zUser.LName {
+		fields = append(fields, "lname")
+	}
+
+	if vUser.Email != zUser.Email {
+		fields = append(fields, "email")
+	}
+
+	if vUser.BroadcastOptedIn != zUser.FlagBroadcastOptedIn {
+		fields = append(fields, "broadcast")
+	}
+
+	if vUser.NamePrivacyEnabled != zUser.UseNamePrivacy {
+		fields = append(fields, "name_privacy")
+	}
+
+	return fields
+}
+
+func roleDifference(existing, desired []string) []string {
+	existingSet := make(map[string]bool, len(existing))
+	for _, role := range existing {
+		existingSet[strings.ToLower(role)] = true
+	}
+
+	addedSet := make(map[string]bool, len(desired))
+	difference := make([]string, 0, len(desired))
+
+	for _, role := range desired {
+		lcRole := strings.ToLower(role)
+		if existingSet[lcRole] || addedSet[lcRole] {
+			continue
+		}
+
+		addedSet[lcRole] = true
+		difference = append(difference, lcRole)
+	}
+
+	return difference
 }

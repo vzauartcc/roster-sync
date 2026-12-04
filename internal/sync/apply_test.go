@@ -251,7 +251,15 @@ func TestApplyStartsOperationSpanAndLogsOutcome(t *testing.T) {
 	}
 
 	got := logs.String()
-	for _, want := range []string{`msg="applied operation"`, "op=update-rating", "cid=1000001", "index=1", "total=1"} {
+	for _, want := range []string{
+		`msg="applied operation"`,
+		"op=update-rating",
+		"cid=1000001",
+		"from=0",
+		"to=3",
+		"index=1",
+		"total=1",
+	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("log output %q missing %q", got, want)
 		}
@@ -259,6 +267,50 @@ func TestApplyStartsOperationSpanAndLogsOutcome(t *testing.T) {
 
 	if strings.Contains(got, "setting rating") {
 		t.Errorf("log output %q still has pre-call client log", got)
+	}
+}
+
+func TestApplyLogsOperationDetails(t *testing.T) {
+	zauSrv, _ := newFakeZau(t, emptyZauJSON, http.StatusOK, `[]`, http.StatusOK)
+	defer zauSrv.Close()
+
+	_, zauClient := newClients(t, zauSrv.URL, zauSrv.URL)
+	logs := applyLogCapture(t)
+
+	vUser := vController(1000001, "home", nil, "ZAU")
+	vUser.FName = "New"
+
+	zUser := zUser(1000001, true, false, []string{"atm", "et"})
+	zUser.FName = "Old"
+	zUser.Rating = 1
+	zUser.CertCodes = []string{"c1", "c2"}
+
+	ops := []Operation{
+		{Kind: OpUpdateCore, CID: 1000001, VUser: vUser, ZUser: zUser},
+		{Kind: OpUpdateRating, CID: 1000001, VUser: vUser, ZUser: zUser},
+		{Kind: OpUpdateRoles, CID: 1000001, ZUser: zUser, Roles: []string{"atm", "ec"}},
+		{Kind: OpRemoveCerts, CID: 1000001, ZUser: zUser},
+	}
+
+	apply(context.Background(), zauClient, ops, fixedNow)
+
+	got := logs.String()
+	for _, want := range []string{
+		"changed=[fname]",
+		"from=1",
+		"to=3",
+		"added=[ec]",
+		`certs="[c1 c2]"`,
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("log output %q missing %q", got, want)
+		}
+	}
+
+	for _, unwanted := range []string{"name=", "removed="} {
+		if strings.Contains(got, unwanted) {
+			t.Errorf("log output %q should not contain %q", got, unwanted)
+		}
 	}
 }
 
