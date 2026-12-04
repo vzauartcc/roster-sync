@@ -316,8 +316,11 @@ func (c *Client) generateJWT() (string, error) {
 		return "", fmt.Errorf("create signer: %w", err)
 	}
 
+	now := time.Now()
+
 	claims := &jwt.RegisteredClaims{
-		ExpiresAt: jwt.NewNumericDate(time.Now().Add(30 * time.Second)),
+		IssuedAt:  jwt.NewNumericDate(now),
+		ExpiresAt: jwt.NewNumericDate(now.Add(30 * time.Second)),
 		Subject:   "roster-sync",
 	}
 
