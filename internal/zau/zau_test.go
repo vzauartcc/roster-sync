@@ -76,7 +76,9 @@ func TestFetchRosterDecodesAndAuthenticates(t *testing.T) {
 			}
 
 			var claims jwt.RegisteredClaims
-			if err := token.DecodeClaims(&claims); err != nil {
+
+			err = token.DecodeClaims(&claims)
+			if err != nil {
 				t.Fatalf("failed to decode claims: %v", err)
 			}
 
