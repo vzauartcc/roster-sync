@@ -12,6 +12,10 @@ import (
 	"time"
 
 	"github.com/cristalhq/jwt/v5"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/propagation"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 )
 
 const (
@@ -22,8 +26,24 @@ const (
 func TestNewClientDefaultsToTimeout(t *testing.T) {
 	client := NewClient("https://zau.example.com", "key", nil)
 
-	if client.hc.Timeout != 10*time.Second {
-		t.Errorf("expected 10s timeout, got %v", client.hc.Timeout)
+	if client.hc.Timeout != 30*time.Second {
+		t.Errorf("expected 30s timeout, got %v", client.hc.Timeout)
+	}
+}
+
+func TestDefaultTransportTuning(t *testing.T) {
+	transport := defaultTransport()
+
+	if transport.ResponseHeaderTimeout != 10*time.Second {
+		t.Errorf("expected 10s response header timeout, got %v", transport.ResponseHeaderTimeout)
+	}
+
+	if transport.IdleConnTimeout != 30*time.Second {
+		t.Errorf("expected 30s idle connection timeout, got %v", transport.IdleConnTimeout)
+	}
+
+	if transport.MaxIdleConnsPerHost != 10 {
+		t.Errorf("expected 10 max idle connections per host, got %d", transport.MaxIdleConnsPerHost)
 	}
 }
 
@@ -510,5 +530,87 @@ func TestFetchRolesReturnsErrorOnInvalidJSON(t *testing.T) {
 	_, err := client.FetchRoles(context.Background())
 	if err == nil {
 		t.Fatal("expected error on invalid JSON")
+	}
+}
+
+func TestFetchRosterPropagatesTraceContext(t *testing.T) {
+	var gotTraceparent string
+
+	server := httptest.NewServer(
+		http.HandlerFunc(func(writer http.ResponseWriter, req *http.Request) {
+			gotTraceparent = req.Header.Get("Traceparent")
+
+			writer.Header().Set("Content-Type", "application/json")
+			_, _ = writer.Write([]byte(`{"home":[],"visiting":[],"removed":[]}`))
+		}),
+	)
+	defer server.Close()
+
+	recorder := tracetest.NewSpanRecorder()
+	provider := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder))
+	previousProvider := otel.GetTracerProvider()
+	previousPropagator := otel.GetTextMapPropagator()
+
+	otel.SetTracerProvider(provider)
+	otel.SetTextMapPropagator(propagation.TraceContext{})
+
+	t.Cleanup(func() {
+		otel.SetTracerProvider(previousProvider)
+		otel.SetTextMapPropagator(previousPropagator)
+	})
+
+	ctx, parent := provider.Tracer("test").Start(context.Background(), "parent")
+
+	client := NewClient(server.URL, "test-key", nil)
+
+	_, err := client.FetchRoster(ctx)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	parent.End()
+
+	wantTraceID := parent.SpanContext().TraceID().String()
+	if !strings.Contains(gotTraceparent, wantTraceID) {
+		t.Errorf("traceparent = %q, want trace ID %q", gotTraceparent, wantTraceID)
+	}
+
+	var children int
+
+	for _, span := range recorder.Ended() {
+		if span.Parent().SpanID() == parent.SpanContext().SpanID() {
+			children++
+		}
+	}
+
+	if children != 1 {
+		t.Errorf("expected 1 HTTP span parented to the caller, got %d", children)
+	}
+}
+
+func TestFetchRosterReturnsJWTErrorWithoutRequest(t *testing.T) {
+	var requests int
+
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+		requests++
+
+		writer.Header().Set("Content-Type", "application/json")
+		_, _ = writer.Write([]byte(`{"home":[],"visiting":[],"removed":[]}`))
+	}))
+	defer server.Close()
+
+	client := NewClient(server.URL, "", nil)
+
+	_, err := client.FetchRoster(context.Background())
+	if err == nil {
+		t.Fatal("expected JWT error with empty API key")
+	}
+
+	if !strings.Contains(err.Error(), "generate jwt") {
+		t.Errorf("error = %q, want generate jwt context", err)
+	}
+
+	if requests != 0 {
+		t.Errorf("expected no HTTP requests, got %d", requests)
 	}
 }

@@ -1,6 +1,7 @@
 package config
 
 import (
+	"context"
 	"log/slog"
 	"os"
 
@@ -15,14 +16,25 @@ type Config struct {
 	VatusaAPIURL string `env:"VATUSA_API_URL,notEmpty"`
 
 	LocalDevEnv string `env:"LOCAL_DEV_ENVIRONMENT"`
+
+	AppVersion string `env:"APP_VERSION"`
+
+	Telemetry Telemetry
 }
 
-func Load() *Config {
+// Telemetry holds OTel vars read by the app; the SDK reads OTLP exporter vars itself.
+type Telemetry struct {
+	SDKDisabled        bool   `env:"OTEL_SDK_DISABLED"`
+	ServiceName        string `env:"OTEL_SERVICE_NAME"`
+	ResourceAttributes string `env:"OTEL_RESOURCE_ATTRIBUTES"`
+}
+
+func Load(ctx context.Context) *Config {
 	cfg := &Config{}
 
 	err := env.Parse(cfg)
 	if err != nil {
-		slog.Error("failed to parse environment variables", "error", err)
+		slog.ErrorContext(ctx, "failed to parse environment variables", "error", err)
 		os.Exit(1)
 	}
 

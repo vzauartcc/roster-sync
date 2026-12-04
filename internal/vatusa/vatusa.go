@@ -7,13 +7,45 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
+	"strconv"
 	"time"
+
+	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 )
 
 var (
 	ErrMissingEnv    = errors.New("missing environment variables")
 	ErrInvalidStatus = errors.New("invalid status code returned")
 )
+
+const (
+	// VATUSA only accepts the API key as a query parameter, so it has to be in
+	// the URL. The instrumented URL carries a placeholder and the real key
+	// travels in this header until apiKeyTransport restores it on the wire.
+	internalParamHeader = "X-Roster-Sync-Internal-Param"
+	redactedValue       = "REDACTED"
+)
+
+type apiKeyTransport struct {
+	next http.RoundTripper
+}
+
+func (t apiKeyTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	apiKey := req.Header.Get(internalParamHeader)
+	if apiKey == "" {
+		return t.next.RoundTrip(req)
+	}
+
+	wireReq := req.Clone(req.Context())
+
+	query := wireReq.URL.Query()
+	query.Set("apikey", apiKey)
+	wireReq.URL.RawQuery = query.Encode()
+	wireReq.Header.Del(internalParamHeader)
+
+	return t.next.RoundTrip(wireReq)
+}
 
 type Client struct {
 	url    string
@@ -23,7 +55,12 @@ type Client struct {
 
 func NewClient(url, apiKey string, httpClient *http.Client) *Client {
 	if httpClient == nil {
-		httpClient = &http.Client{Timeout: 30 * time.Second}
+		httpClient = &http.Client{
+			Timeout: 30 * time.Second,
+			Transport: otelhttp.NewTransport(apiKeyTransport{
+				next: http.DefaultTransport,
+			}),
+		}
 	}
 
 	return &Client{
@@ -46,7 +83,9 @@ func (c *Client) FetchRoster(ctx context.Context) ([]Controller, error) {
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("%w: %s", ErrInvalidStatus, resp.Status)
+		err := fmt.Errorf("%w: %s", ErrInvalidStatus, resp.Status)
+
+		return nil, err
 	}
 
 	var vatusaData Roster
@@ -72,7 +111,9 @@ func (c *Client) FetchACE(ctx context.Context) ([]int, error) {
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("%w: %s", ErrInvalidStatus, resp.Status)
+		err := fmt.Errorf("%w: %s", ErrInvalidStatus, resp.Status)
+
+		return nil, err
 	}
 
 	var aceData ACERoster
@@ -103,7 +144,9 @@ func (c *Client) FetchFacilityInfo(ctx context.Context) (*FacilityInfo, error) {
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("%w: %s", ErrInvalidStatus, resp.Status)
+		err := fmt.Errorf("%w: %s", ErrInvalidStatus, resp.Status)
+
+		return nil, err
 	}
 
 	var facilityData Facility
@@ -124,13 +167,20 @@ func (c *Client) newVatusaRequest(ctx context.Context, method, path string) (*ht
 	req, err := http.NewRequestWithContext(
 		ctx,
 		method,
-		fmt.Sprintf("%s%s?apikey=%s&t=%d", c.url, path, c.apiKey, time.Now().UnixMilli()),
+		c.url+path,
 		nil,
 	)
 	if err != nil {
 		return nil, err
 	}
 
+	query := url.Values{}
+	query.Set("apikey", redactedValue)
+	query.Set("t", strconv.FormatInt(time.Now().UnixMilli(), 10))
+
+	req.URL.RawQuery = query.Encode()
+
+	req.Header.Set(internalParamHeader, c.apiKey)
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", "zau-roster-sync/1.0")
 
