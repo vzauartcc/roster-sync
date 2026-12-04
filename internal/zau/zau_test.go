@@ -70,9 +70,31 @@ func TestFetchRosterDecodesAndAuthenticates(t *testing.T) {
 				t.Fatalf("failed to create verifier: %v", err)
 			}
 
-			_, err = jwt.Parse([]byte(tokenStr), verifier)
+			token, err := jwt.Parse([]byte(tokenStr), verifier)
 			if err != nil {
 				t.Fatalf("invalid or unverifiable JWT: %v", err)
+			}
+
+			var claims jwt.RegisteredClaims
+			if err := token.DecodeClaims(&claims); err != nil {
+				t.Fatalf("failed to decode claims: %v", err)
+			}
+
+			if claims.IssuedAt == nil {
+				t.Fatal("expected iat claim, got none")
+			}
+
+			if claims.ExpiresAt == nil {
+				t.Fatal("expected exp claim, got none")
+			}
+
+			lifespan := claims.ExpiresAt.Sub(claims.IssuedAt.Time)
+			if lifespan <= 0 || lifespan > 60*time.Second {
+				t.Errorf("expected lifespan in (0s, 60s], got %v", lifespan)
+			}
+
+			if claims.ExpiresAt.Before(time.Now()) {
+				t.Errorf("expected exp in the future, got %v", claims.ExpiresAt.Time)
 			}
 
 			writer.Header().Set("Content-Type", "application/json")
