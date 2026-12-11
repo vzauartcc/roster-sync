@@ -56,8 +56,8 @@ func TestExportReachesCollectorWithTraceCorrelation(t *testing.T) {
 	t.Setenv("OTEL_EXPORTER_OTLP_PROTOCOL", "http/protobuf")
 
 	shutdown, err := Init(context.Background(), Options{
-		ServiceName:        testServiceName,
-		ResourceAttributes: "deployment.environment=" + testEnvironment,
+		ServiceName:           testServiceName,
+		DeploymentEnvironment: testEnvironment,
 	})
 	if err != nil {
 		t.Fatalf("Init() error = %v", err)

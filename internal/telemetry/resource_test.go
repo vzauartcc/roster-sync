@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	"go.opentelemetry.io/otel/attribute"
-	semconv "go.opentelemetry.io/otel/semconv/v1.37.0"
+	semconv "go.opentelemetry.io/otel/semconv/v1.43.0"
 )
 
 const (
@@ -27,9 +27,13 @@ func hostname(t *testing.T) string {
 
 func TestStandardResourceAttributes(t *testing.T) {
 	attributes := standardResourceAttributes(Options{
-		ServiceName:        testServiceName,
-		AppVersion:         testVersion,
-		ResourceAttributes: legacyDeploymentEnvironmentKey + "=" + testEnvironment,
+		ServiceName:           testServiceName,
+		AppVersion:            testVersion,
+		DeploymentEnvironment: testEnvironment,
+		ResourceAttributes: map[string]string{
+			"service.namespace": "zau",
+			"custom.encoded":    "prod%2Fus",
+		},
 	})
 
 	want := map[attribute.Key]string{
@@ -38,6 +42,8 @@ func TestStandardResourceAttributes(t *testing.T) {
 		semconv.ServiceInstanceIDKey:                  hostname(t),
 		semconv.DeploymentEnvironmentNameKey:          testEnvironment,
 		attribute.Key(legacyDeploymentEnvironmentKey): testEnvironment,
+		attribute.Key("service.namespace"):            "zau",
+		attribute.Key("custom.encoded"):               "prod/us",
 	}
 
 	if len(attributes) != len(want) {
@@ -57,26 +63,40 @@ func TestStandardResourceAttributes(t *testing.T) {
 	}
 }
 
-func TestDeploymentEnvironment(t *testing.T) {
-	tests := []struct {
-		name string
-		raw  string
-		want string
-	}{
-		{"legacy key", legacyDeploymentEnvironmentKey + "=production", "production"},
-		{"standard key", string(semconv.DeploymentEnvironmentNameKey) + "=staging,other=value", "staging"},
-		{"url encoded", legacyDeploymentEnvironmentKey + "=prod%2Fus", "prod/us"},
-		{"default", "service.name=other", defaultDeploymentEnvironment},
-		{"empty", "", defaultDeploymentEnvironment},
+func TestStandardResourceAttributesHonorOverrides(t *testing.T) {
+	attributes := standardResourceAttributes(Options{
+		ResourceAttributes: map[string]string{
+			"service.name":        "env-service",
+			"service.version":     "v9.9.9",
+			"service.instance.id": "pod-1",
+		},
+	})
+
+	want := map[attribute.Key]string{
+		semconv.ServiceNameKey:       "env-service",
+		semconv.ServiceVersionKey:    "v9.9.9",
+		semconv.ServiceInstanceIDKey: "pod-1",
 	}
 
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			got := deploymentEnvironment(test.raw)
-			if got != test.want {
-				t.Errorf("deploymentEnvironment(%q) = %q, want %q", test.raw, got, test.want)
-			}
-		})
+	if len(attributes) != len(want) {
+		t.Fatalf("got %d attributes, want %d: %v", len(attributes), len(want), attributes)
+	}
+
+	for _, attr := range attributes {
+		expected, found := want[attr.Key]
+		if !found {
+			t.Fatalf("unexpected attribute %q", attr.Key)
+		}
+
+		if got := attr.Value.AsString(); got != expected {
+			t.Errorf("attribute %q = %q, want %q", attr.Key, got, expected)
+		}
+	}
+}
+
+func TestServiceNameFallsBack(t *testing.T) {
+	if got := serviceName(Options{}); got != DefaultServiceName {
+		t.Errorf("serviceName() = %q, want %q", got, DefaultServiceName)
 	}
 }
 

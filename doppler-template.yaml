@@ -27,15 +27,28 @@ projects:
     secrets:
       dev:
         VATUSA_API_KEY: '${api.dev.VATUSA_API_KEY}'
+        VATUSA_API_URL: ''
         ZAU_API_KEY: '${api.dev.MICRO_ACCESS_KEY}'
         ZAU_API_URL: ''
+        OTEL_SDK_DISABLED: 'true'
 
       stg:
         VATUSA_API_KEY: '${api.stg.VATUSA_API_KEY}'
+        VATUSA_API_URL: ''
         ZAU_API_KEY: '${api.stg.MICRO_ACCESS_KEY}'
         ZAU_API_URL: ''
+        OTEL_SDK_DISABLED: 'true'
 
       prd:
         VATUSA_API_KEY: '${api.prd.VATUSA_API_KEY}'
+        VATUSA_API_URL: ''
         ZAU_API_KEY: '${api.prd.MICRO_ACCESS_KEY}'
         ZAU_API_URL: ''
+        OTEL_EXPORTER_OTLP_PROTOCOL: 'http/protobuf'
+        OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: ''
+        OTEL_EXPORTER_OTLP_LOGS_ENDPOINT: ''
+        OTEL_EXPORTER_OTLP_HEADERS: ''
+        OTEL_SERVICE_NAME: 'zau-roster-sync'
+        OTEL_RESOURCE_ATTRIBUTES: 'deployment.environment=production'
+        OTEL_TRACES_SAMPLER: 'parentbased_always_on'
+        OTEL_SDK_DISABLED: 'false'
