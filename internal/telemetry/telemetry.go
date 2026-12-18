@@ -30,11 +30,13 @@ const (
 	shutdownTimeout      = 5 * time.Second
 )
 
+// Options holds the telemetry settings; the SDK reads the OTLP exporter vars itself.
 type Options struct {
-	ServiceName        string
-	SDKDisabled        bool
-	ResourceAttributes string
-	AppVersion         string
+	ServiceName           string
+	SDKDisabled           bool
+	DeploymentEnvironment string
+	ResourceAttributes    map[string]string
+	AppVersion            string
 }
 
 func Init(ctx context.Context, opts Options) (func(context.Context) error, error) {
@@ -42,11 +44,14 @@ func Init(ctx context.Context, opts Options) (func(context.Context) error, error
 		return func(context.Context) error { return nil }, nil
 	}
 
-	res, err := resource.New(ctx,
+	res, resourceErr := resource.New(ctx,
+		resource.WithTelemetrySDK(),
 		resource.WithAttributes(standardResourceAttributes(opts)...),
 	)
-	if err != nil {
-		return nil, err
+	if resourceErr != nil {
+		slog.Warn("failed to build telemetry resource; using config attributes only", "error", resourceErr)
+
+		res = resource.NewSchemaless(standardResourceAttributes(opts)...)
 	}
 
 	traceExporter, err := otlptracehttp.New(ctx,

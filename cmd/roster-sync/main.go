@@ -36,10 +36,11 @@ func main() {
 	}
 
 	shutdown, err := telemetry.Init(ctx, telemetry.Options{
-		ServiceName:        serviceName,
-		SDKDisabled:        cfg.Telemetry.SDKDisabled,
-		ResourceAttributes: cfg.Telemetry.ResourceAttributes,
-		AppVersion:         cfg.AppVersion,
+		ServiceName:           serviceName,
+		SDKDisabled:           cfg.Telemetry.SDKDisabled,
+		DeploymentEnvironment: cfg.DeploymentEnvironment(),
+		ResourceAttributes:    cfg.Telemetry.ResourceAttributes,
+		AppVersion:            cfg.AppVersion,
 	})
 	if err != nil {
 		slog.ErrorContext(ctx, "failed to initialize telemetry, continuing without it", "error", err)
@@ -107,7 +108,7 @@ func main() {
 
 	runner.Start()
 
-	if cfg.LocalDevEnv != "" {
+	if cfg.LocalDevEnv {
 		slog.InfoContext(ctx, "invoked from script, running initial sync")
 
 		zauClient = zau.NewClient("https://devapi.zauartcc.org", cfg.ZauAPIKey, nil)

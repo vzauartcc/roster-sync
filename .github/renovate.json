@@ -2,8 +2,8 @@
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": [
     "config:recommended",
-    ":disableMajorUpdates",
-    "helpers:pinGitHubActionDigests"
+    "helpers:pinGitHubActionDigests",
+    "security:gomodIndirectSecurityUpdates"
   ],
   "timezone": "America/Chicago",
   "schedule": ["* 10-18 * * *"],
@@ -15,6 +15,21 @@
   "internalChecksFilter": "strict",
   "packageRules": [
     {
+      "description": "Bump the go directive in go.mod (disabled by default), grouped with the builder image",
+      "matchManagers": ["gomod"],
+      "matchDepTypes": ["golang"],
+      "matchDepNames": ["go"],
+      "rangeStrategy": "bump",
+      "enabled": true,
+      "groupName": "go toolchain version"
+    },
+    {
+      "description": "Bump the golang Docker image, grouped with the go.mod directive",
+      "matchManagers": ["dockerfile"],
+      "matchDepNames": ["golang"],
+      "groupName": "go toolchain version"
+    },
+    {
       "description": "Group minor, patch, and digest updates for GitHub Actions",
       "matchManagers": ["github-actions"],
       "matchUpdateTypes": ["minor", "patch", "digest"],
@@ -23,7 +38,7 @@
       "enabled": true
     },
     {
-      "description": "Allow major updates for GitHub Actions (override global block) and keep them separate",
+      "description": "Keep major GitHub Actions updates enabled and separate (not grouped)",
       "matchManagers": ["github-actions"],
       "matchUpdateTypes": ["major"],
       "enabled": true,
