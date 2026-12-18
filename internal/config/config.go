@@ -16,6 +16,8 @@ const (
 
 	developmentEnvironment = "development"
 	productionEnvironment  = "production"
+
+	nodeNameEnvKey = "K8S_NODE_NAME"
 )
 
 type Config struct {
@@ -91,7 +93,26 @@ func Parse() (*Config, error) {
 		return nil, err
 	}
 
+	cfg.Telemetry.stampNodeName()
+
 	return cfg, nil
+}
+
+func (t *Telemetry) stampNodeName() {
+	if _, exists := t.ResourceAttributes["k8s.node.name"]; exists {
+		return
+	}
+
+	node := strings.TrimSpace(os.Getenv(nodeNameEnvKey))
+	if node == "" {
+		return
+	}
+
+	if t.ResourceAttributes == nil {
+		t.ResourceAttributes = EnvMap{}
+	}
+
+	t.ResourceAttributes["k8s.node.name"] = node
 }
 
 func (c *Config) IsDev() bool {

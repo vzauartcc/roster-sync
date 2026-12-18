@@ -13,6 +13,7 @@ func setRequired(t *testing.T) {
 	t.Setenv("ZAU_API_URL", "https://zau.example.com")
 	t.Setenv("VATUSA_API_KEY", "vat-key")
 	t.Setenv("VATUSA_API_URL", "https://vatusa.example.com")
+	t.Setenv(nodeNameEnvKey, "")
 }
 
 func TestParseParsesEnvironment(t *testing.T) {
@@ -122,6 +123,53 @@ func TestParseIgnoresMalformedResourceAttributes(t *testing.T) {
 
 	if got := cfg.Telemetry.ResourceAttributes["deployment.environment"]; got != "ignored" {
 		t.Errorf("deployment.environment = %q, want %q", got, "ignored")
+	}
+}
+
+func TestParseStampsNodeName(t *testing.T) {
+	setRequired(t)
+
+	t.Setenv("K8S_NODE_NAME", " node-a ")
+	t.Setenv("OTEL_RESOURCE_ATTRIBUTES", "deployment.environment=production")
+
+	cfg, err := Parse()
+	if err != nil {
+		t.Fatalf("Parse() error = %v", err)
+	}
+
+	if got := cfg.Telemetry.ResourceAttributes["k8s.node.name"]; got != "node-a" {
+		t.Errorf("k8s.node.name = %q, want %q", got, "node-a")
+	}
+}
+
+func TestParseStampsNodeNameOnEmptyAttributes(t *testing.T) {
+	setRequired(t)
+
+	t.Setenv("K8S_NODE_NAME", "node-a")
+
+	cfg, err := Parse()
+	if err != nil {
+		t.Fatalf("Parse() error = %v", err)
+	}
+
+	if got := cfg.Telemetry.ResourceAttributes["k8s.node.name"]; got != "node-a" {
+		t.Errorf("k8s.node.name = %q, want %q", got, "node-a")
+	}
+}
+
+func TestParseKeepsExplicitNodeName(t *testing.T) {
+	setRequired(t)
+
+	t.Setenv("K8S_NODE_NAME", "node-a")
+	t.Setenv("OTEL_RESOURCE_ATTRIBUTES", "k8s.node.name=pinned")
+
+	cfg, err := Parse()
+	if err != nil {
+		t.Fatalf("Parse() error = %v", err)
+	}
+
+	if got := cfg.Telemetry.ResourceAttributes["k8s.node.name"]; got != "pinned" {
+		t.Errorf("k8s.node.name = %q, want %q", got, "pinned")
 	}
 }
 
