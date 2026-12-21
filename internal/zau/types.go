@@ -61,13 +61,10 @@ type PatchControllerPayload struct {
 }
 
 type MemberControllerPayload struct {
-	IsMember bool      `json:"member"`
-	JoinDate time.Time `json:"joinDate"`
-}
-
-type VisitControllerPayload struct {
-	IsVisitor    bool   `json:"vis"`
-	HomeFacility string `json:"homeFacility"`
+	IsMember     bool      `json:"member"`
+	JoinDate     time.Time `json:"joinDate"`
+	IsVisitor    bool      `json:"vis"`
+	HomeFacility string    `json:"homeFacility"`
 }
 
 type RatingControllerPayload struct {

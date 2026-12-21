@@ -316,16 +316,16 @@ func TestPlanEmitsMembershipWhenNotMember(t *testing.T) {
 	assertOp(t, ops, OpUpdateMembership)
 }
 
-func TestPlanEmitsVisitUpdateWhenStatusChanges(t *testing.T) {
+func TestPlanEmitsMembershipUpdateWhenVisitStatusChanges(t *testing.T) {
 	roster := zau.Roster{Home: []zau.User{zUser(1000001, true, true, nil)}}
 	vUser := vController(1000001, "home", nil, "ZAU")
 
 	ops := Plan(roster, []vatusa.Controller{vUser}, []string{roleATM}, vatusa.FacilityInfo{ATM: 1000001}, fixedNow)
 
-	assertOp(t, ops, OpUpdateVisit)
+	assertOp(t, ops, OpUpdateMembership)
 }
 
-func TestPlanEmitsVisitUpdateWhenVisitorHomeFacilityChanges(t *testing.T) {
+func TestPlanEmitsMembershipUpdateWhenVisitorHomeFacilityChanges(t *testing.T) {
 	z := zUser(1000001, true, true, nil)
 	z.HomeFacility = facilityBOS
 	roster := zau.Roster{Home: []zau.User{z}}
@@ -333,7 +333,27 @@ func TestPlanEmitsVisitUpdateWhenVisitorHomeFacilityChanges(t *testing.T) {
 
 	ops := Plan(roster, []vatusa.Controller{vUser}, []string{roleATM}, vatusa.FacilityInfo{ATM: 1000001}, fixedNow)
 
-	assertOp(t, ops, OpUpdateVisit)
+	assertOp(t, ops, OpUpdateMembership)
+}
+
+func TestPlanEmitsSingleMembershipOpForNewVisitor(t *testing.T) {
+	roster := zau.Roster{Removed: []zau.User{zUser(1000001, false, false, nil)}}
+	vUser := vController(1000001, "visit", nil, "ZAU")
+
+	ops := Plan(roster, []vatusa.Controller{vUser}, []string{roleATM}, vatusa.FacilityInfo{ATM: 1000001}, fixedNow)
+
+	if len(ops) != 1 || ops[0].Kind != OpUpdateMembership {
+		t.Fatalf("expected 1 membership op, got %+v", ops)
+	}
+}
+
+func TestPlanNoMembershipOpWhenMemberAndVisitStatusMatch(t *testing.T) {
+	roster := zau.Roster{Home: []zau.User{zUser(1000001, true, false, []string{roleATM})}}
+	vUser := vController(1000001, "home", []string{vatusaRoleATM}, "ZAU")
+
+	ops := Plan(roster, []vatusa.Controller{vUser}, []string{roleATM}, vatusa.FacilityInfo{ATM: 1000001}, fixedNow)
+
+	assertNoOp(t, ops, OpUpdateMembership)
 }
 
 func TestPlanEmitsRoleUpdateWithUnion(t *testing.T) {
@@ -450,8 +470,8 @@ func TestPlanHandlesEmptyHomeRoster(t *testing.T) {
 
 	ops := Plan(roster, []vatusa.Controller{vUser}, []string{roleEC}, vatusa.FacilityInfo{EC: 1000002}, fixedNow)
 
-	if len(ops) != 1 || ops[0].Kind != OpUpdateVisit {
-		t.Fatalf("expected 1 visit update op, got %+v", ops)
+	if len(ops) != 1 || ops[0].Kind != OpUpdateMembership {
+		t.Fatalf("expected 1 membership op, got %+v", ops)
 	}
 }
 

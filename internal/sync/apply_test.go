@@ -26,7 +26,7 @@ func TestApplyHandlesAllOperationKinds(t *testing.T) {
 	ops := []Operation{
 		{Kind: OpUpdateCore, CID: 1000001, VUser: vController(1000001, "home", nil, "ZAU")},
 		{Kind: OpUpdateMembership, CID: 1000002, VUser: vController(1000002, "home", nil, "ZAU")},
-		{Kind: OpUpdateVisit, CID: 1000003, VUser: vController(1000003, "visit", nil, "ZAU")},
+		{Kind: OpUpdateMembership, CID: 1000003, VUser: vController(1000003, "visit", nil, "BOS")},
 		{Kind: OpUpdateRating, CID: 1000004, VUser: vController(1000004, "home", nil, "ZAU")},
 		{Kind: OpUpdateRoles, CID: 1000005, Roles: []string{roleATM}},
 		{Kind: OpRemoveMember, CID: 1000006},
@@ -37,8 +37,7 @@ func TestApplyHandlesAllOperationKinds(t *testing.T) {
 
 	want := Result{
 		UpdatedCore:   1,
-		MadeMember:    1,
-		MadeVisitor:   1,
+		MadeMember:    2,
 		UpdatedRating: 1,
 		UpdatedRoles:  1,
 		RemovedMember: 1,
@@ -52,7 +51,7 @@ func TestApplyHandlesAllOperationKinds(t *testing.T) {
 	wantRequests := []request{
 		{method: http.MethodPatch, path: "/controller/1000001"},
 		{method: http.MethodPatch, path: "/controller/1000002/member"},
-		{method: http.MethodPatch, path: "/controller/1000003/visit"},
+		{method: http.MethodPatch, path: "/controller/1000003/member"},
 		{method: http.MethodPatch, path: "/controller/1000004/rating"},
 		{method: http.MethodPut, path: "/controller/1000005/roles"},
 		{method: http.MethodPatch, path: "/controller/1000006/member"},
@@ -138,7 +137,6 @@ func TestOperationKindString(t *testing.T) {
 		OpCreate:           "create",
 		OpUpdateCore:       "update-core",
 		OpUpdateMembership: "update-membership",
-		OpUpdateVisit:      "update-visit",
 		OpUpdateRating:     "update-rating",
 		OpUpdateRoles:      "update-roles",
 		OpRemoveMember:     "remove-member",

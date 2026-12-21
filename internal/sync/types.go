@@ -11,7 +11,6 @@ const (
 	OpCreate OperationKind = iota
 	OpUpdateCore
 	OpUpdateMembership
-	OpUpdateVisit
 	OpUpdateRating
 	OpUpdateRoles
 	OpRemoveMember
@@ -27,8 +26,6 @@ func (k OperationKind) String() string {
 		return "update-core"
 	case OpUpdateMembership:
 		return "update-membership"
-	case OpUpdateVisit:
-		return "update-visit"
 	case OpUpdateRating:
 		return "update-rating"
 	case OpUpdateRoles:
@@ -59,7 +56,6 @@ type Operation struct {
 type Result struct {
 	Added         int
 	MadeMember    int
-	MadeVisitor   int
 	UpdatedCore   int
 	UpdatedRating int
 	UpdatedRoles  int

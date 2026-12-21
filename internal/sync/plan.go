@@ -102,16 +102,7 @@ func Plan(
 			})
 		}
 
-		if checkVisitingStatus(vUser, zUser, vUser.Membership != homeMembership) {
-			ops = append(ops, Operation{
-				Kind:  OpUpdateVisit,
-				CID:   vUser.CID,
-				VUser: vUser,
-				ZUser: zUser,
-			})
-		}
-
-		if !zUser.IsMember {
+		if !zUser.IsMember || checkVisitingStatus(vUser, zUser, vUser.Membership != homeMembership) {
 			ops = append(ops, Operation{
 				Kind:  OpUpdateMembership,
 				CID:   vUser.CID,
