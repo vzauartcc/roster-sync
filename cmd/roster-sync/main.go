@@ -160,7 +160,6 @@ func resultAttributes(result rostersync.Result) []attribute.KeyValue {
 	return []attribute.KeyValue{
 		attribute.Int64("sync.added", int64(result.Added)),
 		attribute.Int64("sync.made_member", int64(result.MadeMember)),
-		attribute.Int64("sync.made_visitor", int64(result.MadeVisitor)),
 		attribute.Int64("sync.updated_core", int64(result.UpdatedCore)),
 		attribute.Int64("sync.updated_rating", int64(result.UpdatedRating)),
 		attribute.Int64("sync.updated_roles", int64(result.UpdatedRoles)),
@@ -180,10 +179,6 @@ func logCounts(ctx context.Context, result rostersync.Result) {
 
 	if result.MadeMember > 0 {
 		attrs = append(attrs, "madeMember", result.MadeMember)
-	}
-
-	if result.MadeVisitor > 0 {
-		attrs = append(attrs, "madeVisitor", result.MadeVisitor)
 	}
 
 	if result.UpdatedCore > 0 {

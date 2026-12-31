@@ -215,7 +215,7 @@ func TestSetRolesSendsPatchWithRoles(t *testing.T) {
 	}
 }
 
-func TestSetHomeControllerSendsPatch(t *testing.T) {
+func TestSetMembershipSendsPatch(t *testing.T) {
 	var gotMethod, gotPath, gotBody string
 
 	server := httptest.NewServer(
@@ -234,11 +234,13 @@ func TestSetHomeControllerSendsPatch(t *testing.T) {
 
 	client := NewClient(server.URL, "test-key", nil)
 
-	err := client.SetHomeController(
+	err := client.SetMembership(
 		context.Background(),
 		1234567,
 		true,
 		time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
+		true,
+		"BOS",
 	)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -258,17 +260,22 @@ func TestSetHomeControllerSendsPatch(t *testing.T) {
 	if !payload.IsMember || payload.JoinDate.Year() != 2026 {
 		t.Errorf("unexpected payload: %+v", payload)
 	}
+
+	if !payload.IsVisitor {
+		t.Errorf("expected vis true, got %+v", payload)
+	}
+
+	if payload.HomeFacility != "BOS" {
+		t.Errorf("expected homeFacility BOS, got %+v", payload)
+	}
 }
 
-func TestSetVisitingControllerSendsPatch(t *testing.T) {
-	var gotMethod, gotPath, gotBody string
+func TestSetMembershipAlwaysSendsVisAndHomeFacility(t *testing.T) {
+	var gotBody string
 
 	server := httptest.NewServer(
 		http.HandlerFunc(func(writer http.ResponseWriter, req *http.Request) {
 			body, _ := io.ReadAll(req.Body)
-
-			gotMethod = req.Method
-			gotPath = req.URL.Path
 			gotBody = string(body)
 
 			writer.WriteHeader(http.StatusOK)
@@ -279,24 +286,31 @@ func TestSetVisitingControllerSendsPatch(t *testing.T) {
 
 	client := NewClient(server.URL, "test-key", nil)
 
-	err := client.SetVisitingController(context.Background(), 1234567, true, "BOS")
+	err := client.SetMembership(
+		context.Background(),
+		1234567,
+		true,
+		time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
+		false,
+		"",
+	)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
-	if gotMethod != http.MethodPatch || gotPath != "/controller/1234567/visit" {
-		t.Errorf("expected PATCH /controller/1234567/visit, got %s %s", gotMethod, gotPath)
-	}
-
-	var payload VisitControllerPayload
+	var payload map[string]any
 
 	err = json.Unmarshal([]byte(gotBody), &payload)
 	if err != nil {
 		t.Fatalf("invalid body %q: %v", gotBody, err)
 	}
 
-	if !payload.IsVisitor || payload.HomeFacility != "BOS" {
-		t.Errorf("unexpected payload: %+v", payload)
+	if payload["vis"] != false {
+		t.Errorf("expected vis false in body, got %v", payload["vis"])
+	}
+
+	if payload["homeFacility"] != "" {
+		t.Errorf("expected homeFacility in body, got %q", gotBody)
 	}
 }
 

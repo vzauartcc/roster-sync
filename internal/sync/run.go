@@ -148,21 +148,16 @@ func apply(ctx context.Context, zauClient *zau.Client, ops []Operation, now time
 		case OpUpdateMembership:
 			vUser := operation.VUser
 
-			err = zauClient.SetHomeController(opCtx, vUser.CID, true, vUser.FacilityJoinDate)
-			if err == nil {
-				result.MadeMember++
-			}
-		case OpUpdateVisit:
-			vUser := operation.VUser
-
-			err = zauClient.SetVisitingController(
+			err = zauClient.SetMembership(
 				opCtx,
 				vUser.CID,
+				true,
+				vUser.FacilityJoinDate,
 				vUser.Membership != homeMembership,
 				vUser.Facility,
 			)
 			if err == nil {
-				result.MadeVisitor++
+				result.MadeMember++
 			}
 		case OpUpdateRating:
 			vUser := operation.VUser
@@ -177,7 +172,7 @@ func apply(ctx context.Context, zauClient *zau.Client, ops []Operation, now time
 				result.UpdatedRoles++
 			}
 		case OpRemoveMember:
-			err = zauClient.SetHomeController(opCtx, operation.CID, false, now)
+			err = zauClient.SetMembership(opCtx, operation.CID, false, now, false, "")
 			if err == nil {
 				result.RemovedMember++
 			}
@@ -225,7 +220,6 @@ func planLogAttrs(ops []Operation) []any {
 		OpCreate,
 		OpUpdateCore,
 		OpUpdateMembership,
-		OpUpdateVisit,
 		OpUpdateRating,
 		OpUpdateRoles,
 		OpRemoveMember,
@@ -263,16 +257,15 @@ func operationLogAttrs(operation Operation) []any {
 	case OpUpdateCore:
 		attrs = append(attrs, "changed", changedCoreFields(operation.VUser, operation.ZUser))
 	case OpUpdateMembership:
-		attrs = append(attrs, "member", true)
+		attrs = append(attrs,
+			"member", true,
+			"visitor", operation.VUser.Membership != homeMembership,
+			"homeFacility", operation.VUser.Facility,
+		)
 
 		if !operation.VUser.FacilityJoinDate.IsZero() {
 			attrs = append(attrs, "joinDate", operation.VUser.FacilityJoinDate.Format(time.RFC3339))
 		}
-	case OpUpdateVisit:
-		attrs = append(attrs,
-			"visitor", operation.VUser.Membership != homeMembership,
-			"homeFacility", operation.VUser.Facility,
-		)
 	case OpUpdateRating:
 		attrs = append(attrs, "from", operation.ZUser.Rating, "to", operation.VUser.Rating)
 	case OpUpdateRoles:

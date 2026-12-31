@@ -57,36 +57,23 @@ func defaultTransport() *http.Transport {
 	return transport
 }
 
-func (c *Client) SetHomeController(
+func (c *Client) SetMembership(
 	ctx context.Context,
 	cid int,
 	member bool,
 	joinDate time.Time,
-) error {
-	return c.sendData(
-		ctx,
-		http.MethodPatch,
-		fmt.Sprintf("/controller/%d/member", cid),
-		MemberControllerPayload{
-			JoinDate: joinDate,
-			IsMember: member,
-		},
-	)
-}
-
-func (c *Client) SetVisitingController(
-	ctx context.Context,
-	cid int,
 	visiting bool,
 	homeFacility string,
 ) error {
 	return c.sendData(
 		ctx,
 		http.MethodPatch,
-		fmt.Sprintf("/controller/%d/visit", cid),
-		VisitControllerPayload{
-			HomeFacility: homeFacility,
+		fmt.Sprintf("/controller/%d/member", cid),
+		MemberControllerPayload{
+			JoinDate:     joinDate,
+			IsMember:     member,
 			IsVisitor:    visiting,
+			HomeFacility: homeFacility,
 		},
 	)
 }
